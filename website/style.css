@@ -399,3 +399,25 @@ canvas {
     justify-content: space-between;
   }
 }
+#mobileControls,
+#mobileControls * {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+#mobileControls {
+  touch-action: none;
+}
+
+#mobileControls button {
+  touch-action: none;
+}
+
+#joystick {
+  touch-action: none;
+}
+
+#stick {
+  pointer-events: none;
+}
