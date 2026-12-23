@@ -183,6 +183,7 @@ footer {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 10px;
   margin: 0 auto 12px;
   max-width: 1100px;
   background: #0d241b;
@@ -244,8 +245,6 @@ canvas {
   padding: 9px 14px;
   font-size: 11px;
 }
-
-/* Mobile controls */
 
 #mobileControls {
   display: none;
@@ -384,21 +383,13 @@ canvas {
   }
 }
 
-/* Keep touch controls visible on phones in landscape */
 @media (pointer: coarse) {
   #mobileControls {
     display: flex !important;
-  }
-
-  #mobileControls #joystick,
-  #mobileControls #mobileKick {
-    display: block;
-  }
-
-  #mobileControls {
     justify-content: space-between;
   }
 }
+
 #mobileControls,
 #mobileControls * {
   -webkit-user-select: none;
@@ -406,18 +397,122 @@ canvas {
   -webkit-touch-callout: none;
 }
 
-#mobileControls {
-  touch-action: none;
-}
-
-#mobileControls button {
-  touch-action: none;
-}
-
+#mobileControls,
+#mobileControls button,
 #joystick {
   touch-action: none;
 }
 
 #stick {
   pointer-events: none;
+}
+
+/* FULLSCREEN GAME */
+
+:fullscreen {
+  background: #06140f;
+}
+
+:fullscreen #app {
+  max-width: none;
+  width: 100%;
+  height: 100dvh;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+:fullscreen header,
+:fullscreen footer {
+  display: none;
+}
+
+:fullscreen main {
+  flex: 1;
+  min-height: 0;
+  padding: 0;
+  display: flex;
+  align-items: stretch;
+}
+
+:fullscreen #game {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 5px 10px;
+}
+
+:fullscreen .hud {
+  width: 100%;
+  margin: 0 auto 5px;
+  flex-shrink: 0;
+}
+
+:fullscreen canvas {
+  width: 100%;
+  max-width: none;
+  max-height: 65dvh;
+  height: auto;
+  object-fit: contain;
+}
+
+:fullscreen #mobileControls {
+  flex: 1;
+  width: 100%;
+  max-width: none;
+  padding: 5px 20px;
+  margin: 0;
+  align-items: center;
+}
+
+:fullscreen .gamebar {
+  margin: 3px auto;
+  width: 100%;
+  flex-shrink: 0;
+}
+
+/* Landscape fullscreen on phones */
+
+@media (max-height: 500px) and (pointer: coarse) {
+  :fullscreen #game {
+    padding: 2px 8px;
+  }
+
+  :fullscreen .hud {
+    padding: 4px 10px;
+    margin-bottom: 3px;
+  }
+
+  :fullscreen .team b {
+    font-size: 18px;
+  }
+
+  :fullscreen canvas {
+    max-height: 55dvh;
+  }
+
+  :fullscreen #mobileControls {
+    padding: 2px 15px;
+  }
+
+  :fullscreen #joystick {
+    width: 85px;
+    height: 85px;
+  }
+
+  :fullscreen #stick {
+    width: 40px;
+    height: 40px;
+  }
+
+  :fullscreen #mobileKick {
+    width: 80px;
+    height: 80px;
+    font-size: 14px;
+  }
+
+  :fullscreen .gamebar {
+    margin: 2px auto;
+  }
 }
