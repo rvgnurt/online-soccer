@@ -13,6 +13,9 @@ const PLAYER_SPEED = 4;
 const MATCH_LENGTH = 120000;
 const KICK_PICKUP_LOCK = 350;
 
+const DRIBBLE_DURATION = 2000;
+const DRIBBLE_COOLDOWN = 5000;
+
 const randCode = () =>
   crypto.randomBytes(3).toString("hex").toUpperCase();
 
@@ -52,13 +55,16 @@ function snapshot(room) {
   const players = {};
 
   for (const p of room.players.values()) {
+    const now = Date.now();
+
     players[p.id] = {
       id: p.id,
       name: p.name,
       team: p.team,
       x: p.x,
       y: p.y,
-      sliding: Date.now() < p.slideUntil
+      sliding: now < p.slideUntil,
+      dribbling: now < p.dribbleUntil
     };
   }
 
@@ -128,7 +134,10 @@ function join(ws, mode, requestedCode, name) {
     slideRequested: false,
     slideUntil: 0,
     slideCooldownUntil: 0,
-    tackleHit: false
+    tackleHit: false,
+    dribbleRequested: false,
+    dribbleUntil: 0,
+    dribbleCooldownUntil: 0
   };
 
   room.players.set(id, p);
@@ -175,6 +184,9 @@ function resetAfterGoal(room) {
     p.kick = false;
     p.slideRequested = false;
     p.slideUntil = 0;
+    p.dribbleRequested = false;
+    p.dribbleUntil = 0;
+    p.tackleHit = false;
   }
 }
 
@@ -215,9 +227,30 @@ function tick() {
       }
     }
 
-    // Move players
+    // Handle player movement and abilities
     for (const p of room.players.values()) {
-      if (p.slideRequested && now >= p.slideCooldownUntil) {
+      const carryingBall = room.ownerId === p.id;
+
+      // Dribbling only works while carrying the ball
+      if (
+        p.dribbleRequested &&
+        carryingBall &&
+        now >= p.dribbleCooldownUntil
+      ) {
+        p.dribbleUntil = now + DRIBBLE_DURATION;
+        p.dribbleCooldownUntil = now + DRIBBLE_COOLDOWN;
+
+        console.log("DRIBBLE ACTIVATED:", p.team);
+      }
+
+      p.dribbleRequested = false;
+
+      // Slide tackling is disabled while carrying the ball
+      if (
+        p.slideRequested &&
+        !carryingBall &&
+        now >= p.slideCooldownUntil
+      ) {
         p.slideUntil = now + 450;
         p.slideCooldownUntil = now + 1300;
         p.tackleHit = false;
@@ -247,6 +280,9 @@ function tick() {
     for (const p of room.players.values()) {
       if (now >= p.slideUntil || p.tackleHit) continue;
 
+      // A player carrying the ball cannot slide tackle
+      if (room.ownerId === p.id) continue;
+
       for (const opponent of room.players.values()) {
         if (opponent.team === p.team) continue;
 
@@ -255,7 +291,15 @@ function tick() {
           opponent.y - p.y
         );
 
-        if (distance < 58 && room.ownerId === opponent.id) {
+        if (
+          distance < 58 &&
+          room.ownerId === opponent.id
+        ) {
+          // Dribble protection prevents slide tackles
+          if (now < opponent.dribbleUntil) {
+            continue;
+          }
+
           room.ownerId = p.id;
           p.tackleHit = true;
           break;
@@ -288,12 +332,12 @@ function tick() {
         room.ball.vx = owner.facingX * 14;
         room.ball.vy = owner.facingY * 14;
 
-        // Prevent the kicker from immediately collecting the ball again
         room.ball.lastKickerId = owner.id;
         room.ball.pickupLockUntil = now + KICK_PICKUP_LOCK;
 
         room.ownerId = null;
         owner.kick = false;
+        owner.dribbleUntil = 0;
 
         console.log("BALL KICKED:", owner.team);
       } else {
@@ -323,7 +367,6 @@ function tick() {
           break;
         }
 
-        // Temporarily prevent the kicker from picking it straight back up
         if (
           p.id === room.ball.lastKickerId &&
           now < room.ball.pickupLockUntil
@@ -370,7 +413,7 @@ function tick() {
       }
     }
 
-    // Clear one-shot kick commands
+    // Clear one-shot commands
     for (const p of room.players.values()) {
       p.kick = false;
     }
@@ -410,7 +453,15 @@ wss.on("connection", ws => {
           p.dy = Math.max(-1, Math.min(1, Number(m.dy) || 0));
 
           if (m.kick) p.kick = true;
-          if (m.slide) p.slideRequested = true;
+
+          // Server also rejects slide requests while carrying the ball
+          if (m.slide && r.ownerId !== p.id) {
+            p.slideRequested = true;
+          }
+
+          if (m.dribble) {
+            p.dribbleRequested = true;
+          }
         }
       }
     } catch (e) {
@@ -447,6 +498,7 @@ wss.on("connection", ws => {
         p.dy = 0;
         p.kick = false;
         p.slideRequested = false;
+        p.dribbleRequested = false;
       }
     }
 
