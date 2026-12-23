@@ -14,6 +14,7 @@ let gameState = null;
 let keys = {};
 let kickQueued = false;
 let slideQueued = false;
+let dribbleQueued = false;
 let timerHandle = null;
 
 let joystickX = 0;
@@ -45,27 +46,43 @@ winnerOverlay.style.cssText = `
 
 document.body.appendChild(winnerOverlay);
 
-let mobileSlide = $("mobileSlide");
+function makeMobileButton(id, label, color) {
+  let button = $(id);
 
-if (!mobileSlide) {
-  mobileSlide = document.createElement("button");
-  mobileSlide.id = "mobileSlide";
-  mobileSlide.textContent = "SLIDE";
-  mobileSlide.style.cssText = `
-    width:105px;
-    height:105px;
-    border-radius:50%;
-    border:4px solid white;
-    background:#e58b25;
-    color:white;
-    font-size:20px;
-    font-weight:bold;
-    touch-action:none;
-  `;
+  if (!button) {
+    button = document.createElement("button");
+    button.id = id;
+    button.textContent = label;
+    button.style.cssText = `
+      width:105px;
+      height:105px;
+      border-radius:50%;
+      border:4px solid white;
+      background:${color};
+      color:white;
+      font-size:18px;
+      font-weight:bold;
+      touch-action:none;
+    `;
 
-  const controls = $("mobileControls");
-  if (controls) controls.appendChild(mobileSlide);
+    const controls = $("mobileControls");
+    if (controls) controls.appendChild(button);
+  }
+
+  return button;
 }
+
+const mobileSlide = makeMobileButton(
+  "mobileSlide",
+  "SLIDE",
+  "#e58b25"
+);
+
+const mobileDribble = makeMobileButton(
+  "mobileDribble",
+  "DRIBBLE",
+  "#2589dc"
+);
 
 function say(msg) {
   $("message").textContent = msg;
@@ -138,12 +155,6 @@ function connect(mode, code = "") {
       myId = m.id;
       myTeam = m.team;
       roomCode = m.code;
-
-      console.log("JOINED MATCH:", {
-        playerId: myId,
-        team: myTeam,
-        room: roomCode
-      });
 
       menu.classList.add("hidden");
       game.classList.remove("hidden");
@@ -236,6 +247,7 @@ function leaveGame(close = true) {
   joystickY = 0;
   kickQueued = false;
   slideQueued = false;
+  dribbleQueued = false;
 
   resetJoystick();
 
@@ -256,7 +268,10 @@ function leaveGame(close = true) {
 }
 
 window.addEventListener("keydown", e => {
-  if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", " ", "Shift"].includes(e.key)) {
+  if ([
+    "ArrowUp", "ArrowDown", "ArrowLeft",
+    "ArrowRight", " ", "Shift"
+  ].includes(e.key)) {
     e.preventDefault();
   }
 
@@ -268,6 +283,10 @@ window.addEventListener("keydown", e => {
 
   if (e.key === "Shift" && !e.repeat) {
     slideQueued = true;
+  }
+
+  if (e.key.toLowerCase() === "e" && !e.repeat) {
+    dribbleQueued = true;
   }
 });
 
@@ -359,6 +378,11 @@ mobileSlide.addEventListener("pointerdown", e => {
   slideQueued = true;
 });
 
+mobileDribble.addEventListener("pointerdown", e => {
+  e.preventDefault();
+  dribbleQueued = true;
+});
+
 // Send movement inputs
 setInterval(() => {
   if (
@@ -378,15 +402,14 @@ setInterval(() => {
     const dx = keyboardDX || joystickX;
     const dy = keyboardDY || joystickY;
 
-    const input = {
+    socket.send(JSON.stringify({
       type: "input",
       dx,
       dy,
       kick: kickQueued,
-      slide: slideQueued
-    };
-
-    socket.send(JSON.stringify(input));
+      slide: slideQueued,
+      dribble: dribbleQueued
+    }));
 
     if (Date.now() - lastInputLog > 1000) {
       console.log("CLIENT SENDING INPUT:", {
@@ -402,6 +425,7 @@ setInterval(() => {
 
     kickQueued = false;
     slideQueued = false;
+    dribbleQueued = false;
   }
 }, 50);
 
@@ -460,6 +484,14 @@ function render() {
       ctx.strokeStyle = "#ffd166";
       ctx.lineWidth = 7;
       ctx.arc(p.x, p.y, 29, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    if (p.dribbling) {
+      ctx.beginPath();
+      ctx.strokeStyle = "#36d9ff";
+      ctx.lineWidth = 5;
+      ctx.arc(p.x, p.y, 35, 0, Math.PI * 2);
       ctx.stroke();
     }
 
