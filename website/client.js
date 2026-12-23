@@ -12,37 +12,62 @@ let roomCode = "";
 let gameState = null;
 let keys = {};
 let kickQueued = false;
+let slideQueued = false;
 let startAt = 0;
 let timerHandle = null;
+
 let joystickX = 0;
 let joystickY = 0;
 let joystickPointer = null;
 let matchEnded = false;
 let endTimer = null;
 
-// Create the large winner announcement
+// Winner announcement
 const winnerOverlay = document.createElement("div");
-winnerOverlay.id = "winnerOverlay";
 
 winnerOverlay.style.cssText = `
-  position: fixed;
-  inset: 0;
-  z-index: 9999;
-  display: none;
-  align-items: center;
-  justify-content: center;
-  background: rgba(0, 0, 0, 0.88);
-  color: white;
-  font-family: Arial, sans-serif;
-  font-size: clamp(45px, 12vw, 110px);
-  font-weight: 1000;
-  text-align: center;
-  text-shadow: 0 0 20px #ffffff, 0 0 45px #00aaff;
-  padding: 20px;
-  box-sizing: border-box;
+  position:fixed;
+  inset:0;
+  z-index:9999;
+  display:none;
+  align-items:center;
+  justify-content:center;
+  background:rgba(0,0,0,.88);
+  color:white;
+  font-family:Arial,sans-serif;
+  font-size:clamp(45px,12vw,110px);
+  font-weight:1000;
+  text-align:center;
+  text-shadow:0 0 20px white,0 0 45px #00aaff;
+  padding:20px;
+  box-sizing:border-box;
 `;
 
 document.body.appendChild(winnerOverlay);
+
+// Create mobile slide button if it doesn't exist
+let mobileSlide = $("mobileSlide");
+
+if (!mobileSlide) {
+  mobileSlide = document.createElement("button");
+  mobileSlide.id = "mobileSlide";
+  mobileSlide.textContent = "SLIDE";
+  mobileSlide.style.cssText = `
+    width:105px;
+    height:105px;
+    border-radius:50%;
+    border:4px solid white;
+    background:#e58b25;
+    color:white;
+    font-size:20px;
+    font-weight:bold;
+    touch-action:none;
+  `;
+
+  const controls = $("mobileControls");
+
+  if (controls) controls.appendChild(mobileSlide);
+}
 
 function say(msg) {
   $("message").textContent = msg;
@@ -57,9 +82,6 @@ function showWinner(message) {
   if (matchEnded) return;
 
   matchEnded = true;
-  kickQueued = false;
-  joystickX = 0;
-  joystickY = 0;
 
   if (timerHandle) {
     clearInterval(timerHandle);
@@ -69,7 +91,6 @@ function showWinner(message) {
   winnerOverlay.textContent = message;
   winnerOverlay.style.display = "flex";
 
-  // Return to main menu after 5 seconds
   endTimer = setTimeout(() => {
     winnerOverlay.style.display = "none";
     leaveGame(true);
@@ -89,7 +110,7 @@ function connect(mode, code = "") {
 
   try {
     socket = new WebSocket(url);
-  } catch (e) {
+  } catch {
     say("That server address is invalid.");
     return;
   }
@@ -172,7 +193,6 @@ function connect(mode, code = "") {
 }
 
 $("quick").onclick = () => connect("quick");
-
 $("create").onclick = () => connect("create");
 
 $("join").onclick = () => {
@@ -210,6 +230,7 @@ function leaveGame(close = true) {
   joystickX = 0;
   joystickY = 0;
   kickQueued = false;
+  slideQueued = false;
 
   resetJoystick();
 
@@ -229,16 +250,20 @@ function leaveGame(close = true) {
   say("");
 }
 
-// Keyboard controls
+// PC keyboard controls
 window.addEventListener("keydown", e => {
-  if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", " "].includes(e.key)) {
+  if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", " ", "Shift"].includes(e.key)) {
     e.preventDefault();
   }
 
   keys[e.key.toLowerCase()] = true;
 
-  if (e.key === " ") {
+  if (e.code === "Space" && !e.repeat) {
     kickQueued = true;
+  }
+
+  if (e.key === "Shift" && !e.repeat) {
+    slideQueued = true;
   }
 });
 
@@ -246,7 +271,7 @@ window.addEventListener("keyup", e => {
   keys[e.key.toLowerCase()] = false;
 });
 
-// Mobile joystick
+// Joystick
 const joystick = $("joystick");
 const stick = $("stick");
 
@@ -272,7 +297,7 @@ function moveJoystick(e) {
   let dy = e.clientY - centerY;
 
   const maxDistance = rect.width * 0.32;
-  const distance = Math.sqrt(dx * dx + dy * dy);
+  const distance = Math.hypot(dx, dy);
 
   if (distance > maxDistance) {
     dx = dx / distance * maxDistance;
@@ -289,23 +314,19 @@ function moveJoystick(e) {
 if (joystick) {
   joystick.addEventListener("pointerdown", e => {
     e.preventDefault();
-
     joystickPointer = e.pointerId;
     joystick.setPointerCapture(e.pointerId);
-
     moveJoystick(e);
   });
 
   joystick.addEventListener("pointermove", e => {
     if (e.pointerId !== joystickPointer) return;
-
     e.preventDefault();
     moveJoystick(e);
   });
 
   joystick.addEventListener("pointerup", e => {
     if (e.pointerId !== joystickPointer) return;
-
     joystickPointer = null;
     resetJoystick();
   });
@@ -316,7 +337,7 @@ if (joystick) {
   });
 }
 
-// Mobile kick button
+// Mobile kick
 const mobileKick = $("mobileKick");
 
 if (mobileKick) {
@@ -326,7 +347,13 @@ if (mobileKick) {
   });
 }
 
-// Send input to server
+// Mobile slide
+mobileSlide.addEventListener("pointerdown", e => {
+  e.preventDefault();
+  slideQueued = true;
+});
+
+// Send movement, kick, and slide input
 setInterval(() => {
   if (
     socket &&
@@ -349,10 +376,12 @@ setInterval(() => {
       type: "input",
       dx,
       dy,
-      kick: kickQueued
+      kick: kickQueued,
+      slide: slideQueued
     }));
 
     kickQueued = false;
+    slideQueued = false;
   }
 }, 50);
 
@@ -412,6 +441,15 @@ function render() {
     ctx.strokeStyle = "#ffffff";
     ctx.stroke();
 
+    // Slide tackle effect
+    if (p.sliding) {
+      ctx.beginPath();
+      ctx.strokeStyle = "#ffd166";
+      ctx.lineWidth = 7;
+      ctx.arc(p.x, p.y, 29, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
     ctx.fillStyle = "#07170f";
     ctx.font = "bold 11px Arial";
     ctx.textAlign = "center";
@@ -428,6 +466,12 @@ function render() {
       ctx.lineWidth = 2;
       ctx.arc(p.x, p.y, 23, 0, Math.PI * 2);
       ctx.stroke();
+    }
+
+    if (gameState.ownerId === p.id) {
+      ctx.fillStyle = "#ffe66d";
+      ctx.font = "bold 12px Arial";
+      ctx.fillText("BALL", p.x, p.y + 39);
     }
   }
 
