@@ -14,11 +14,35 @@ let keys = {};
 let kickQueued = false;
 let startAt = 0;
 let timerHandle = null;
-
-// Mobile joystick input
 let joystickX = 0;
 let joystickY = 0;
 let joystickPointer = null;
+let matchEnded = false;
+let endTimer = null;
+
+// Create the large winner announcement
+const winnerOverlay = document.createElement("div");
+winnerOverlay.id = "winnerOverlay";
+
+winnerOverlay.style.cssText = `
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.88);
+  color: white;
+  font-family: Arial, sans-serif;
+  font-size: clamp(45px, 12vw, 110px);
+  font-weight: 1000;
+  text-align: center;
+  text-shadow: 0 0 20px #ffffff, 0 0 45px #00aaff;
+  padding: 20px;
+  box-sizing: border-box;
+`;
+
+document.body.appendChild(winnerOverlay);
 
 function say(msg) {
   $("message").textContent = msg;
@@ -27,6 +51,29 @@ function say(msg) {
 function setStatus(text, good = false) {
   $("connection").textContent = text;
   $("connection").style.color = good ? "#76e69b" : "#ffcc70";
+}
+
+function showWinner(message) {
+  if (matchEnded) return;
+
+  matchEnded = true;
+  kickQueued = false;
+  joystickX = 0;
+  joystickY = 0;
+
+  if (timerHandle) {
+    clearInterval(timerHandle);
+    timerHandle = null;
+  }
+
+  winnerOverlay.textContent = message;
+  winnerOverlay.style.display = "flex";
+
+  // Return to main menu after 5 seconds
+  endTimer = setTimeout(() => {
+    winnerOverlay.style.display = "none";
+    leaveGame(true);
+  }, 5000);
 }
 
 function connect(mode, code = "") {
@@ -38,6 +85,7 @@ function connect(mode, code = "") {
   }
 
   say("Connecting…");
+  matchEnded = false;
 
   try {
     socket = new WebSocket(url);
@@ -87,7 +135,9 @@ function connect(mode, code = "") {
       if (timerHandle) clearInterval(timerHandle);
 
       timerHandle = setInterval(() => {
-        let s = Math.floor((Date.now() - startAt) / 1000);
+        if (matchEnded) return;
+
+        const s = Math.floor((Date.now() - startAt) / 1000);
 
         $("clock").textContent =
           String(Math.floor(s / 60)).padStart(2, "0") +
@@ -104,8 +154,7 @@ function connect(mode, code = "") {
       setStatus("OFFLINE");
 
     } else if (m.type === "ended") {
-      say(m.message);
-      $("teamLabel").textContent = m.message;
+      showWinner(m.message);
     }
   };
 
@@ -116,7 +165,7 @@ function connect(mode, code = "") {
   socket.onclose = () => {
     setStatus("OFFLINE");
 
-    if (!game.classList.contains("hidden")) {
+    if (!game.classList.contains("hidden") && !matchEnded) {
       leaveGame(false);
     }
   };
@@ -140,13 +189,23 @@ $("join").onclick = () => {
 $("leave").onclick = () => leaveGame(true);
 
 function leaveGame(close = true) {
-  if (close && socket) {
-    socket.close();
+  if (endTimer) {
+    clearTimeout(endTimer);
+    endTimer = null;
   }
 
-  socket = null;
+  if (close && socket) {
+    const oldSocket = socket;
+    socket = null;
+    oldSocket.close();
+  } else {
+    socket = null;
+  }
+
   gameState = null;
   myId = null;
+  roomCode = "";
+  matchEnded = false;
 
   joystickX = 0;
   joystickY = 0;
@@ -157,15 +216,20 @@ function leaveGame(close = true) {
   game.classList.add("hidden");
   menu.classList.remove("hidden");
 
+  winnerOverlay.style.display = "none";
+
   setStatus("OFFLINE");
 
   if (timerHandle) {
     clearInterval(timerHandle);
     timerHandle = null;
   }
+
+  $("clock").textContent = "02:00";
+  say("");
 }
 
-// Keyboard controls for computers
+// Keyboard controls
 window.addEventListener("keydown", e => {
   if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", " "].includes(e.key)) {
     e.preventDefault();
@@ -208,7 +272,6 @@ function moveJoystick(e) {
   let dy = e.clientY - centerY;
 
   const maxDistance = rect.width * 0.32;
-
   const distance = Math.sqrt(dx * dx + dy * dy);
 
   if (distance > maxDistance) {
@@ -219,11 +282,8 @@ function moveJoystick(e) {
   joystickX = dx / maxDistance;
   joystickY = dy / maxDistance;
 
-  stick.style.left =
-    `calc(50% + ${dx}px)`;
-
-  stick.style.top =
-    `calc(50% + ${dy}px)`;
+  stick.style.left = `calc(50% + ${dx}px)`;
+  stick.style.top = `calc(50% + ${dy}px)`;
 }
 
 if (joystick) {
@@ -266,23 +326,24 @@ if (mobileKick) {
   });
 }
 
-// Send player input to the server
+// Send input to server
 setInterval(() => {
   if (
     socket &&
     socket.readyState === WebSocket.OPEN &&
-    !game.classList.contains("hidden")
+    !game.classList.contains("hidden") &&
+    !matchEnded
   ) {
-    let keyboardDX =
+    const keyboardDX =
       (keys.d || keys.arrowright ? 1 : 0) -
       (keys.a || keys.arrowleft ? 1 : 0);
 
-    let keyboardDY =
+    const keyboardDY =
       (keys.s || keys.arrowdown ? 1 : 0) -
       (keys.w || keys.arrowup ? 1 : 0);
 
-    let dx = keyboardDX || joystickX;
-    let dy = keyboardDY || joystickY;
+    const dx = keyboardDX || joystickX;
+    const dy = keyboardDY || joystickY;
 
     socket.send(JSON.stringify({
       type: "input",
@@ -295,7 +356,7 @@ setInterval(() => {
   }
 }, 50);
 
-// Draw the soccer field and players
+// Draw field and players
 function render() {
   if (!gameState) return;
 
@@ -334,7 +395,6 @@ function render() {
 
   // Goals
   ctx.fillStyle = "#eaf5e8";
-
   ctx.fillRect(0, h / 2 - 58, 36, 116);
   ctx.fillRect(w - 36, h / 2 - 58, 36, 116);
 
