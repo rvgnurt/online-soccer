@@ -577,3 +577,33 @@ body.fake-fullscreen .gamebar {
   flex-shrink: 0;
   margin: 3px auto;
 }
+.controlGroup {
+  margin-top: 18px;
+  padding: 14px;
+  background: #07170f;
+  border: 1px solid #315443;
+  border-radius: 10px;
+}
+
+.controlGroup h3 {
+  color: #76e69b;
+  font-size: 12px;
+  letter-spacing: 1px;
+  margin: 0 0 10px;
+}
+
+.controlGroup p {
+  margin: 7px 0;
+  line-height: 1.5;
+}
+
+kbd {
+  display: inline-block;
+  background: #1b3c2c;
+  color: white;
+  border: 1px solid #426c52;
+  border-radius: 5px;
+  padding: 3px 7px;
+  font-size: 11px;
+  font-weight: bold;
+}
