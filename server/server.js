@@ -35,7 +35,9 @@ function send(ws, obj) {
 }
 
 function broadcast(room, obj) {
-  for (const p of room.players.values()) send(p.ws, obj);
+  for (const p of room.players.values()) {
+    send(p.ws, obj);
+  }
 }
 
 function snapshot(room) {
@@ -59,9 +61,12 @@ function snapshot(room) {
     score: room.score,
     timeLeft: room.startedAt === null
       ? 120
-      : Math.max(0, Math.ceil(
-          (MATCH_LENGTH - (Date.now() - room.startedAt)) / 1000
-        ))
+      : Math.max(
+          0,
+          Math.ceil(
+            (MATCH_LENGTH - (Date.now() - room.startedAt)) / 1000
+          )
+        )
   };
 }
 
@@ -90,8 +95,13 @@ function join(ws, mode, requestedCode, name) {
     if (room.players.size >= 2) throw Error("That room is full.");
   }
 
-  if (room.players.size >= 2) throw Error("That match is full.");
-  if (room.ended) throw Error("That match has ended.");
+  if (room.players.size >= 2) {
+    throw Error("That match is full.");
+  }
+
+  if (room.ended) {
+    throw Error("That match has ended.");
+  }
 
   const id = crypto.randomUUID();
   const team = room.players.size === 0 ? "blue" : "red";
@@ -116,6 +126,7 @@ function join(ws, mode, requestedCode, name) {
 
   room.players.set(id, p);
 
+  // Start a fresh 2-minute match when the second player joins.
   if (room.players.size === 2) {
     room.startedAt = Date.now();
   }
@@ -123,8 +134,17 @@ function join(ws, mode, requestedCode, name) {
   ws.room = code;
   ws.playerId = id;
 
-  send(ws, { type: "joined", id, code, team });
-  broadcast(room, { type: "state", state: snapshot(room) });
+  send(ws, {
+    type: "joined",
+    id,
+    code,
+    team
+  });
+
+  broadcast(room, {
+    type: "state",
+    state: snapshot(room)
+  });
 }
 
 function resetAfterGoal(room) {
@@ -142,8 +162,9 @@ function resetAfterGoal(room) {
     p.y = HEIGHT / 2;
     p.dx = 0;
     p.dy = 0;
-    p.slideUntil = 0;
+    p.kick = false;
     p.slideRequested = false;
+    p.slideUntil = 0;
   }
 }
 
@@ -179,7 +200,7 @@ function tick() {
       continue;
     }
 
-    // Move players and activate slide tackles.
+    // Move players.
     for (const p of room.players.values()) {
       if (p.slideRequested && now >= p.slideCooldownUntil) {
         p.slideUntil = now + 450;
@@ -197,7 +218,6 @@ function tick() {
       }
 
       const speed = now < p.slideUntil ? 7 : PLAYER_SPEED;
-
       const moveMag = mag || 1;
 
       p.x += p.dx / moveMag * speed;
@@ -207,7 +227,7 @@ function tick() {
       p.y = Math.max(60, Math.min(HEIGHT - 60, p.y));
     }
 
-    // Slide tackling: steal the ball from an opponent.
+    // Slide tackles.
     for (const p of room.players.values()) {
       if (now >= p.slideUntil || p.tackleHit) continue;
 
@@ -226,7 +246,6 @@ function tick() {
         }
       }
 
-      // A slide can also collect a loose ball.
       if (!room.ownerId) {
         const distance = Math.hypot(
           room.ball.x - p.x,
@@ -240,8 +259,30 @@ function tick() {
       }
     }
 
-    // Pick up the ball or shoot it.
-    if (!room.ownerId) {
+    // Handle possession and shooting.
+    if (room.ownerId) {
+      const owner = room.players.get(room.ownerId);
+
+      if (!owner) {
+        room.ownerId = null;
+      } else if (owner.kick) {
+        room.ball.x = owner.x + owner.facingX * 27;
+        room.ball.y = owner.y + owner.facingY * 27;
+
+        room.ball.vx = owner.facingX * 14;
+        room.ball.vy = owner.facingY * 14;
+
+        room.ownerId = null;
+        owner.kick = false;
+      } else {
+        // Dribble: ball follows the player.
+        room.ball.x = owner.x + owner.facingX * 25;
+        room.ball.y = owner.y + owner.facingY * 25;
+        room.ball.vx = 0;
+        room.ball.vy = 0;
+      }
+    } else {
+      // Loose ball: players can collect it or shoot it.
       for (const p of room.players.values()) {
         const distance = Math.hypot(
           room.ball.x - p.x,
@@ -260,51 +301,30 @@ function tick() {
           break;
         }
       }
-    }
 
-    // Dribble with the player who owns the ball.
-    const owner = room.ownerId
-      ? room.players.get(room.ownerId)
-      : null;
+      // Move the loose ball.
+      room.ball.x += room.ball.vx;
+      room.ball.y += room.ball.vy;
 
-    if (owner) {
-      if (owner.kick) {
-        room.ball.x = owner.x + owner.facingX * 27;
-        room.ball.y = owner.y + owner.facingY * 27;
+      room.ball.vx *= 0.985;
+      room.ball.vy *= 0.985;
 
-        room.ball.vx = owner.facingX * 14;
-        room.ball.vy = owner.facingY * 14;
+      if (room.ball.y < 48 || room.ball.y > HEIGHT - 48) {
+        room.ball.y = Math.max(
+          48,
+          Math.min(HEIGHT - 48, room.ball.y)
+        );
 
-        room.ownerId = null;
-        owner.kick = false;
-      } else {
-        room.ball.x = owner.x + owner.facingX * 25;
-        room.ball.y = owner.y + owner.facingY * 25;
-        room.ball.vx = 0;
-        room.ball.vy = 0;
-      }
-    } else {
-      // Free ball physics.
-      const b = room.ball;
-
-      b.x += b.vx;
-      b.y += b.vy;
-
-      b.vx *= 0.985;
-      b.vy *= 0.985;
-
-      if (b.y < 48 || b.y > HEIGHT - 48) {
-        b.y = Math.max(48, Math.min(HEIGHT - 48, b.y));
-        b.vy *= -0.8;
+        room.ball.vy *= -0.8;
       }
 
-      if (b.x < 34 || b.x > WIDTH - 34) {
+      if (room.ball.x < 34 || room.ball.x > WIDTH - 34) {
         if (
-          b.y > HEIGHT / 2 - 58 &&
-          b.y < HEIGHT / 2 + 58
+          room.ball.y > HEIGHT / 2 - 58 &&
+          room.ball.y < HEIGHT / 2 + 58
         ) {
           if (now - room.lastGoal > 1200) {
-            const side = b.x < WIDTH / 2 ? "red" : "blue";
+            const side = room.ball.x < WIDTH / 2 ? "red" : "blue";
 
             room.score[side]++;
             room.lastGoal = now;
@@ -312,13 +332,17 @@ function tick() {
             resetAfterGoal(room);
           }
         } else {
-          b.x = Math.max(45, Math.min(WIDTH - 45, b.x));
-          b.vx *= -0.8;
+          room.ball.x = Math.max(
+            45,
+            Math.min(WIDTH - 45, room.ball.x)
+          );
+
+          room.ball.vx *= -0.8;
         }
       }
     }
 
-    // Clear kick input after processing.
+    // Clear one-shot commands AFTER processing them.
     for (const p of room.players.values()) {
       p.kick = false;
     }
@@ -356,12 +380,17 @@ wss.on("connection", ws => {
         if (p && !r.ended) {
           p.dx = Math.max(-1, Math.min(1, Number(m.dx) || 0));
           p.dy = Math.max(-1, Math.min(1, Number(m.dy) || 0));
-          p.kick = !!m.kick;
-          p.slideRequested = !!m.slide;
+
+          // Latch actions so the server cannot miss short button presses.
+          if (m.kick) p.kick = true;
+          if (m.slide) p.slideRequested = true;
         }
       }
     } catch (e) {
-      send(ws, { type: "error", message: e.message });
+      send(ws, {
+        type: "error",
+        message: e.message
+      });
     }
   });
 
@@ -371,11 +400,27 @@ wss.on("connection", ws => {
     const r = rooms.get(ws.room);
     if (!r) return;
 
+    r.players.delete(ws.playerId);
+
     if (r.ownerId === ws.playerId) {
       r.ownerId = null;
     }
 
-    r.players.delete(ws.playerId);
+    // If one player leaves, reset the room for a new opponent.
+    if (r.players.size < 2 && !r.ended) {
+      r.startedAt = null;
+      r.score = { blue: 0, red: 0 };
+      r.lastGoal = 0;
+
+      resetAfterGoal(r);
+
+      for (const p of r.players.values()) {
+        p.dx = 0;
+        p.dy = 0;
+        p.kick = false;
+        p.slideRequested = false;
+      }
+    }
 
     broadcast(r, {
       type: "state",
