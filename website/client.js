@@ -272,12 +272,15 @@ window.addEventListener("keyup", e => {
 });
 
 // Joystick
+
+// Mobile joystick
 const joystick = $("joystick");
 const stick = $("stick");
 
 function resetJoystick() {
   joystickX = 0;
   joystickY = 0;
+  joystickPointer = null;
 
   if (stick) {
     stick.style.left = "50%";
@@ -300,8 +303,8 @@ function moveJoystick(e) {
   const distance = Math.hypot(dx, dy);
 
   if (distance > maxDistance) {
-    dx = dx / distance * maxDistance;
-    dy = dy / distance * maxDistance;
+    dx = (dx / distance) * maxDistance;
+    dy = (dy / distance) * maxDistance;
   }
 
   joystickX = dx / maxDistance;
@@ -314,28 +317,36 @@ function moveJoystick(e) {
 if (joystick) {
   joystick.addEventListener("pointerdown", e => {
     e.preventDefault();
+
+    if (joystickPointer !== null) return;
+
     joystickPointer = e.pointerId;
-    joystick.setPointerCapture(e.pointerId);
+
+    try {
+      joystick.setPointerCapture(e.pointerId);
+    } catch {}
+
     moveJoystick(e);
   });
 
-  joystick.addEventListener("pointermove", e => {
+  window.addEventListener("pointermove", e => {
     if (e.pointerId !== joystickPointer) return;
+
     e.preventDefault();
     moveJoystick(e);
-  });
+  }, { passive: false });
 
-  joystick.addEventListener("pointerup", e => {
+  window.addEventListener("pointerup", e => {
     if (e.pointerId !== joystickPointer) return;
-    joystickPointer = null;
     resetJoystick();
   });
 
-  joystick.addEventListener("pointercancel", () => {
-    joystickPointer = null;
+  window.addEventListener("pointercancel", e => {
+    if (e.pointerId !== joystickPointer) return;
     resetJoystick();
   });
 }
+
 
 // Mobile kick
 const mobileKick = $("mobileKick");
