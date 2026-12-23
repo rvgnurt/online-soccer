@@ -61,12 +61,9 @@ function snapshot(room) {
     score: room.score,
     timeLeft: room.startedAt === null
       ? 120
-      : Math.max(
-          0,
-          Math.ceil(
-            (MATCH_LENGTH - (Date.now() - room.startedAt)) / 1000
-          )
-        )
+      : Math.max(0, Math.ceil(
+          (MATCH_LENGTH - (Date.now() - room.startedAt)) / 1000
+        ))
   };
 }
 
@@ -126,7 +123,6 @@ function join(ws, mode, requestedCode, name) {
 
   room.players.set(id, p);
 
-  // Start a fresh 2-minute match when the second player joins.
   if (room.players.size === 2) {
     room.startedAt = Date.now();
   }
@@ -134,12 +130,7 @@ function join(ws, mode, requestedCode, name) {
   ws.room = code;
   ws.playerId = id;
 
-  send(ws, {
-    type: "joined",
-    id,
-    code,
-    team
-  });
+  send(ws, { type: "joined", id, code, team });
 
   broadcast(room, {
     type: "state",
@@ -193,14 +184,20 @@ function tick() {
 
   for (const room of rooms.values()) {
     if (room.players.size === 0 || room.ended) continue;
-    if (room.players.size < 2) continue;
 
-    if (now - room.startedAt >= MATCH_LENGTH) {
-      endMatch(room);
-      continue;
+    // Only run the match timer when two players are present.
+    if (room.players.size === 2) {
+      if (room.startedAt === null) {
+        room.startedAt = now;
+      }
+
+      if (now - room.startedAt >= MATCH_LENGTH) {
+        endMatch(room);
+        continue;
+      }
     }
 
-    // Move players.
+    // Move players, including players waiting for an opponent.
     for (const p of room.players.values()) {
       if (p.slideRequested && now >= p.slideCooldownUntil) {
         p.slideUntil = now + 450;
@@ -259,7 +256,7 @@ function tick() {
       }
     }
 
-    // Handle possession and shooting.
+    // Possession and shooting.
     if (room.ownerId) {
       const owner = room.players.get(room.ownerId);
 
@@ -268,21 +265,21 @@ function tick() {
       } else if (owner.kick) {
         room.ball.x = owner.x + owner.facingX * 27;
         room.ball.y = owner.y + owner.facingY * 27;
-
         room.ball.vx = owner.facingX * 14;
         room.ball.vy = owner.facingY * 14;
 
         room.ownerId = null;
         owner.kick = false;
       } else {
-        // Dribble: ball follows the player.
         room.ball.x = owner.x + owner.facingX * 25;
         room.ball.y = owner.y + owner.facingY * 25;
         room.ball.vx = 0;
         room.ball.vy = 0;
       }
-    } else {
-      // Loose ball: players can collect it or shoot it.
+    }
+
+    // Loose ball physics and pickup.
+    if (!room.ownerId) {
       for (const p of room.players.values()) {
         const distance = Math.hypot(
           room.ball.x - p.x,
@@ -301,8 +298,11 @@ function tick() {
           break;
         }
       }
+    }
 
-      // Move the loose ball.
+    // IMPORTANT: Only move the ball if it is still loose.
+    // This prevents it from moving away immediately after pickup.
+    if (!room.ownerId) {
       room.ball.x += room.ball.vx;
       room.ball.y += room.ball.vy;
 
@@ -310,11 +310,7 @@ function tick() {
       room.ball.vy *= 0.985;
 
       if (room.ball.y < 48 || room.ball.y > HEIGHT - 48) {
-        room.ball.y = Math.max(
-          48,
-          Math.min(HEIGHT - 48, room.ball.y)
-        );
-
+        room.ball.y = Math.max(48, Math.min(HEIGHT - 48, room.ball.y));
         room.ball.vy *= -0.8;
       }
 
@@ -325,24 +321,18 @@ function tick() {
         ) {
           if (now - room.lastGoal > 1200) {
             const side = room.ball.x < WIDTH / 2 ? "red" : "blue";
-
             room.score[side]++;
             room.lastGoal = now;
-
             resetAfterGoal(room);
           }
         } else {
-          room.ball.x = Math.max(
-            45,
-            Math.min(WIDTH - 45, room.ball.x)
-          );
-
+          room.ball.x = Math.max(45, Math.min(WIDTH - 45, room.ball.x));
           room.ball.vx *= -0.8;
         }
       }
     }
 
-    // Clear one-shot commands AFTER processing them.
+    // Clear one-shot kick commands.
     for (const p of room.players.values()) {
       p.kick = false;
     }
@@ -381,7 +371,6 @@ wss.on("connection", ws => {
           p.dx = Math.max(-1, Math.min(1, Number(m.dx) || 0));
           p.dy = Math.max(-1, Math.min(1, Number(m.dy) || 0));
 
-          // Latch actions so the server cannot miss short button presses.
           if (m.kick) p.kick = true;
           if (m.slide) p.slideRequested = true;
         }
@@ -406,7 +395,6 @@ wss.on("connection", ws => {
       r.ownerId = null;
     }
 
-    // If one player leaves, reset the room for a new opponent.
     if (r.players.size < 2 && !r.ended) {
       r.startedAt = null;
       r.score = { blue: 0, red: 0 };
