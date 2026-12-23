@@ -516,3 +516,64 @@ canvas {
     margin: 2px auto;
   }
 }
+
+/* Simulated fullscreen for mobile browsers */
+
+body.fake-fullscreen {
+  overflow: hidden;
+  background: #06140f;
+}
+
+body.fake-fullscreen #app {
+  width: 100%;
+  max-width: none;
+  height: 100vh;
+  height: 100dvh;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+body.fake-fullscreen header,
+body.fake-fullscreen footer {
+  display: none;
+}
+
+body.fake-fullscreen main {
+  flex: 1;
+  min-height: 0;
+  padding: 0;
+  display: block;
+}
+
+body.fake-fullscreen #game {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 5px;
+}
+
+body.fake-fullscreen .hud {
+  flex-shrink: 0;
+  margin-bottom: 5px;
+}
+
+body.fake-fullscreen canvas {
+  width: 100%;
+  max-height: 60dvh;
+  object-fit: contain;
+}
+
+body.fake-fullscreen #mobileControls {
+  flex: 1;
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  padding: 5px 15px;
+}
+
+body.fake-fullscreen .gamebar {
+  flex-shrink: 0;
+  margin: 3px auto;
+}
