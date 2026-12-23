@@ -130,6 +130,13 @@ function join(ws, mode, requestedCode, name) {
   ws.room = code;
   ws.playerId = id;
 
+  console.log("PLAYER JOINED:", {
+    name: p.name,
+    team: p.team,
+    room: code,
+    playerId: id
+  });
+
   send(ws, { type: "joined", id, code, team });
 
   broadcast(room, {
@@ -185,7 +192,6 @@ function tick() {
   for (const room of rooms.values()) {
     if (room.players.size === 0 || room.ended) continue;
 
-    // Only run the match timer when two players are present.
     if (room.players.size === 2) {
       if (room.startedAt === null) {
         room.startedAt = now;
@@ -197,7 +203,7 @@ function tick() {
       }
     }
 
-    // Move players, including players waiting for an opponent.
+    // Move players
     for (const p of room.players.values()) {
       if (p.slideRequested && now >= p.slideCooldownUntil) {
         p.slideUntil = now + 450;
@@ -224,7 +230,7 @@ function tick() {
       p.y = Math.max(60, Math.min(HEIGHT - 60, p.y));
     }
 
-    // Slide tackles.
+    // Slide tackles
     for (const p of room.players.values()) {
       if (now >= p.slideUntil || p.tackleHit) continue;
 
@@ -256,7 +262,7 @@ function tick() {
       }
     }
 
-    // Possession and shooting.
+    // Possession and shooting
     if (room.ownerId) {
       const owner = room.players.get(room.ownerId);
 
@@ -278,7 +284,7 @@ function tick() {
       }
     }
 
-    // Loose ball physics and pickup.
+    // Loose ball physics and pickup
     if (!room.ownerId) {
       for (const p of room.players.values()) {
         const distance = Math.hypot(
@@ -300,8 +306,7 @@ function tick() {
       }
     }
 
-    // IMPORTANT: Only move the ball if it is still loose.
-    // This prevents it from moving away immediately after pickup.
+    // Move ball only when loose
     if (!room.ownerId) {
       room.ball.x += room.ball.vx;
       room.ball.y += room.ball.vy;
@@ -332,7 +337,7 @@ function tick() {
       }
     }
 
-    // Clear one-shot kick commands.
+    // Clear one-shot kick commands
     for (const p of room.players.values()) {
       p.kick = false;
     }
@@ -368,11 +373,27 @@ wss.on("connection", ws => {
         const p = r && r.players.get(ws.playerId);
 
         if (p && !r.ended) {
+          console.log("INPUT RECEIVED:", {
+            name: p.name,
+            team: p.team,
+            playerId: p.id,
+            dx: m.dx,
+            dy: m.dy
+          });
+
           p.dx = Math.max(-1, Math.min(1, Number(m.dx) || 0));
           p.dy = Math.max(-1, Math.min(1, Number(m.dy) || 0));
 
           if (m.kick) p.kick = true;
           if (m.slide) p.slideRequested = true;
+        } else {
+          console.log("INPUT REJECTED:", {
+            room: ws.room,
+            playerId: ws.playerId,
+            roomFound: !!r,
+            playerFound: !!p,
+            ended: r?.ended
+          });
         }
       }
     } catch (e) {
@@ -390,6 +411,8 @@ wss.on("connection", ws => {
     if (!r) return;
 
     r.players.delete(ws.playerId);
+
+    console.log("PLAYER LEFT:", ws.playerId);
 
     if (r.ownerId === ws.playerId) {
       r.ownerId = null;
