@@ -1,68 +1,390 @@
-const $ = id => document.getElementById(id);
-const menu = $("menu"), game = $("game"), canvas = $("pitch"), ctx = canvas.getContext("2d");
-let socket = null, myId = null, roomCode = "", gameState = null, keys = {}, kickQueued = false;
-let startAt = 0, timerHandle = null;
 
-function say(msg){ $("message").textContent = msg; }
-function setStatus(text, good=false){ $("connection").textContent=text; $("connection").style.color=good?"#76e69b":"#ffcc70"; }
-function connect(mode, code=""){
+const $ = id => document.getElementById(id);
+
+const menu = $("menu");
+const game = $("game");
+const canvas = $("pitch");
+const ctx = canvas.getContext("2d");
+
+let socket = null;
+let myId = null;
+let roomCode = "";
+let gameState = null;
+let keys = {};
+let kickQueued = false;
+let startAt = 0;
+let timerHandle = null;
+
+// Mobile joystick input
+let joystickX = 0;
+let joystickY = 0;
+let joystickPointer = null;
+
+function say(msg) {
+  $("message").textContent = msg;
+}
+
+function setStatus(text, good = false) {
+  $("connection").textContent = text;
+  $("connection").style.color = good ? "#76e69b" : "#ffcc70";
+}
+
+function connect(mode, code = "") {
   const url = $("server").value.trim();
-  if(!url){say("Enter a multiplayer server address.");return;}
+
+  if (!url) {
+    say("Enter a multiplayer server address.");
+    return;
+  }
+
   say("Connecting…");
-  try{ socket = new WebSocket(url); }catch(e){say("That server address is invalid.");return;}
+
+  try {
+    socket = new WebSocket(url);
+  } catch (e) {
+    say("That server address is invalid.");
+    return;
+  }
+
   socket.onopen = () => {
-    setStatus("CONNECTED",true);
-    socket.send(JSON.stringify({type:mode,name:$("name").value.trim()||"Player",code}));
+    setStatus("CONNECTED", true);
+
+    socket.send(JSON.stringify({
+      type: mode,
+      name: $("name").value.trim() || "Player",
+      code
+    }));
+
     say("Connected. Finding your match…");
   };
-  socket.onmessage = ev => {
-    let m; try{m=JSON.parse(ev.data)}catch{return}
-    if(m.type==="joined"){
-      myId=m.id; roomCode=m.code; menu.classList.add("hidden"); game.classList.remove("hidden");
-      $("roomLabel").textContent="ROOM "+roomCode; $("teamLabel").textContent="You are "+m.team.toUpperCase();
-      $("teamLabel").style.color=m.team==="blue"?"#70baff":"#ff8585";
-      say(""); startAt=Date.now(); if(timerHandle)clearInterval(timerHandle);
-      timerHandle=setInterval(()=>{let s=Math.floor((Date.now()-startAt)/1000);$("clock").textContent=String(Math.floor(s/60)).padStart(2,"0")+":"+String(s%60).padStart(2,"0")},500);
-    } else if(m.type==="state"){ gameState=m.state; render(); }
-    else if(m.type==="error"){say(m.message);setStatus("OFFLINE");}
-    else if(m.type==="ended"){say(m.message);$("teamLabel").textContent=m.message;}
-  };
-  socket.onerror = () => say("Could not reach the server. Check the address and try again.");
-  socket.onclose = () => {setStatus("OFFLINE"); if(!game.classList.contains("hidden"))leaveGame(false);};
-}
-$("quick").onclick=()=>connect("quick");
-$("create").onclick=()=>connect("create");
-$("join").onclick=()=>{const c=$("room").value.trim().toUpperCase();if(c.length<4){say("Enter a room code.");return;}connect("join",c)};
-$("leave").onclick=()=>leaveGame(true);
-function leaveGame(close=true){if(close&&socket){socket.close();}socket=null;gameState=null;myId=null;game.classList.add("hidden");menu.classList.remove("hidden");setStatus("OFFLINE");if(timerHandle)clearInterval(timerHandle);}
-window.addEventListener("keydown",e=>{if(["ArrowUp","ArrowDown","ArrowLeft","ArrowRight"," "].includes(e.key))e.preventDefault();keys[e.key.toLowerCase()]=true;if(e.key===" ")kickQueued=true;});
-window.addEventListener("keyup",e=>{keys[e.key.toLowerCase()]=false;});
-setInterval(()=>{
-  if(socket&&socket.readyState===WebSocket.OPEN&&!game.classList.contains("hidden")){
-    const dx=(keys.d||keys.arrowright?1:0)-(keys.a||keys.arrowleft?1:0);
-    const dy=(keys.s||keys.arrowdown?1:0)-(keys.w||keys.arrowup?1:0);
-    socket.send(JSON.stringify({type:"input",dx,dy,kick:kickQueued}));kickQueued=false;
-  }
-},50);
 
-function render(){
-  if(!gameState)return;
-  $("blueScore").textContent=gameState.score.blue;$("redScore").textContent=gameState.score.red;
-  const w=canvas.width,h=canvas.height;ctx.clearRect(0,0,w,h);
-  for(let i=0;i<10;i++){ctx.fillStyle=i%2?"#267f47":"#2c884d";ctx.fillRect(i*w/10,0,w/10,h);}
-  ctx.strokeStyle="#e5f2df";ctx.lineWidth=4;ctx.strokeRect(35,35,w-70,h-70);
-  ctx.beginPath();ctx.moveTo(w/2,35);ctx.lineTo(w/2,h-35);ctx.stroke();
-  ctx.beginPath();ctx.arc(w/2,h/2,85,0,Math.PI*2);ctx.stroke();
-  ctx.strokeRect(35,h/2-125,125,250);ctx.strokeRect(w-160,h/2-125,125,250);
-  ctx.strokeRect(35,h/2-65,48,130);ctx.strokeRect(w-83,h/2-65,48,130);
-  // Goals are openings in the end lines.
-  ctx.fillStyle="#eaf5e8";ctx.fillRect(0,h/2-58,36,116);ctx.fillRect(w-36,h/2-58,36,116);
-  for(const p of Object.values(gameState.players)){
-    ctx.beginPath();ctx.fillStyle=p.team==="blue"?"#69b8ff":"#ff7777";ctx.arc(p.x,p.y,17,0,Math.PI*2);ctx.fill();
-    ctx.lineWidth=3;ctx.strokeStyle="#ffffff";ctx.stroke();
-    ctx.fillStyle="#07170f";ctx.font="bold 11px Arial";ctx.textAlign="center";ctx.fillText((p.name||"Player").slice(0,10),p.x,p.y-25);
-    if(p.id===myId){ctx.beginPath();ctx.strokeStyle="#fff";ctx.lineWidth=2;ctx.arc(p.x,p.y,23,0,Math.PI*2);ctx.stroke();}
+  socket.onmessage = ev => {
+    let m;
+
+    try {
+      m = JSON.parse(ev.data);
+    } catch {
+      return;
+    }
+
+    if (m.type === "joined") {
+      myId = m.id;
+      roomCode = m.code;
+
+      menu.classList.add("hidden");
+      game.classList.remove("hidden");
+
+      $("roomLabel").textContent = "ROOM " + roomCode;
+      $("teamLabel").textContent = "You are " + m.team.toUpperCase();
+
+      $("teamLabel").style.color =
+        m.team === "blue" ? "#70baff" : "#ff8585";
+
+      say("");
+
+      startAt = Date.now();
+
+      if (timerHandle) clearInterval(timerHandle);
+
+      timerHandle = setInterval(() => {
+        let s = Math.floor((Date.now() - startAt) / 1000);
+
+        $("clock").textContent =
+          String(Math.floor(s / 60)).padStart(2, "0") +
+          ":" +
+          String(s % 60).padStart(2, "0");
+      }, 500);
+
+    } else if (m.type === "state") {
+      gameState = m.state;
+      render();
+
+    } else if (m.type === "error") {
+      say(m.message);
+      setStatus("OFFLINE");
+
+    } else if (m.type === "ended") {
+      say(m.message);
+      $("teamLabel").textContent = m.message;
+    }
+  };
+
+  socket.onerror = () => {
+    say("Could not reach the server. Check the address and try again.");
+  };
+
+  socket.onclose = () => {
+    setStatus("OFFLINE");
+
+    if (!game.classList.contains("hidden")) {
+      leaveGame(false);
+    }
+  };
+}
+
+$("quick").onclick = () => connect("quick");
+
+$("create").onclick = () => connect("create");
+
+$("join").onclick = () => {
+  const c = $("room").value.trim().toUpperCase();
+
+  if (c.length < 4) {
+    say("Enter a room code.");
+    return;
   }
-  const b=gameState.ball;ctx.beginPath();ctx.fillStyle="#fff";ctx.arc(b.x,b.y,11,0,Math.PI*2);ctx.fill();ctx.strokeStyle="#17251c";ctx.lineWidth=2;ctx.stroke();
-  ctx.beginPath();ctx.fillStyle="#17251c";ctx.arc(b.x,b.y,4,0,Math.PI*2);ctx.fill();
+
+  connect("join", c);
+};
+
+$("leave").onclick = () => leaveGame(true);
+
+function leaveGame(close = true) {
+  if (close && socket) {
+    socket.close();
+  }
+
+  socket = null;
+  gameState = null;
+  myId = null;
+
+  joystickX = 0;
+  joystickY = 0;
+  kickQueued = false;
+
+  resetJoystick();
+
+  game.classList.add("hidden");
+  menu.classList.remove("hidden");
+
+  setStatus("OFFLINE");
+
+  if (timerHandle) {
+    clearInterval(timerHandle);
+    timerHandle = null;
+  }
+}
+
+// Keyboard controls for computers
+window.addEventListener("keydown", e => {
+  if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", " "].includes(e.key)) {
+    e.preventDefault();
+  }
+
+  keys[e.key.toLowerCase()] = true;
+
+  if (e.key === " ") {
+    kickQueued = true;
+  }
+});
+
+window.addEventListener("keyup", e => {
+  keys[e.key.toLowerCase()] = false;
+});
+
+// Mobile joystick
+const joystick = $("joystick");
+const stick = $("stick");
+
+function resetJoystick() {
+  joystickX = 0;
+  joystickY = 0;
+
+  if (stick) {
+    stick.style.left = "50%";
+    stick.style.top = "50%";
+  }
+}
+
+function moveJoystick(e) {
+  if (!joystick || !stick) return;
+
+  const rect = joystick.getBoundingClientRect();
+
+  const centerX = rect.left + rect.width / 2;
+  const centerY = rect.top + rect.height / 2;
+
+  let dx = e.clientX - centerX;
+  let dy = e.clientY - centerY;
+
+  const maxDistance = rect.width * 0.32;
+
+  const distance = Math.sqrt(dx * dx + dy * dy);
+
+  if (distance > maxDistance) {
+    dx = dx / distance * maxDistance;
+    dy = dy / distance * maxDistance;
+  }
+
+  joystickX = dx / maxDistance;
+  joystickY = dy / maxDistance;
+
+  stick.style.left =
+    `calc(50% + ${dx}px)`;
+
+  stick.style.top =
+    `calc(50% + ${dy}px)`;
+}
+
+if (joystick) {
+  joystick.addEventListener("pointerdown", e => {
+    e.preventDefault();
+
+    joystickPointer = e.pointerId;
+    joystick.setPointerCapture(e.pointerId);
+
+    moveJoystick(e);
+  });
+
+  joystick.addEventListener("pointermove", e => {
+    if (e.pointerId !== joystickPointer) return;
+
+    e.preventDefault();
+    moveJoystick(e);
+  });
+
+  joystick.addEventListener("pointerup", e => {
+    if (e.pointerId !== joystickPointer) return;
+
+    joystickPointer = null;
+    resetJoystick();
+  });
+
+  joystick.addEventListener("pointercancel", () => {
+    joystickPointer = null;
+    resetJoystick();
+  });
+}
+
+// Mobile kick button
+const mobileKick = $("mobileKick");
+
+if (mobileKick) {
+  mobileKick.addEventListener("pointerdown", e => {
+    e.preventDefault();
+    kickQueued = true;
+  });
+}
+
+// Send player input to the server
+setInterval(() => {
+  if (
+    socket &&
+    socket.readyState === WebSocket.OPEN &&
+    !game.classList.contains("hidden")
+  ) {
+    let keyboardDX =
+      (keys.d || keys.arrowright ? 1 : 0) -
+      (keys.a || keys.arrowleft ? 1 : 0);
+
+    let keyboardDY =
+      (keys.s || keys.arrowdown ? 1 : 0) -
+      (keys.w || keys.arrowup ? 1 : 0);
+
+    let dx = keyboardDX || joystickX;
+    let dy = keyboardDY || joystickY;
+
+    socket.send(JSON.stringify({
+      type: "input",
+      dx,
+      dy,
+      kick: kickQueued
+    }));
+
+    kickQueued = false;
+  }
+}, 50);
+
+// Draw the soccer field and players
+function render() {
+  if (!gameState) return;
+
+  $("blueScore").textContent = gameState.score.blue;
+  $("redScore").textContent = gameState.score.red;
+
+  const w = canvas.width;
+  const h = canvas.height;
+
+  ctx.clearRect(0, 0, w, h);
+
+  for (let i = 0; i < 10; i++) {
+    ctx.fillStyle = i % 2 ? "#267f47" : "#2c884d";
+    ctx.fillRect(i * w / 10, 0, w / 10, h);
+  }
+
+  ctx.strokeStyle = "#e5f2df";
+  ctx.lineWidth = 4;
+
+  ctx.strokeRect(35, 35, w - 70, h - 70);
+
+  ctx.beginPath();
+  ctx.moveTo(w / 2, 35);
+  ctx.lineTo(w / 2, h - 35);
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.arc(w / 2, h / 2, 85, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.strokeRect(35, h / 2 - 125, 125, 250);
+  ctx.strokeRect(w - 160, h / 2 - 125, 125, 250);
+
+  ctx.strokeRect(35, h / 2 - 65, 48, 130);
+  ctx.strokeRect(w - 83, h / 2 - 65, 48, 130);
+
+  // Goals
+  ctx.fillStyle = "#eaf5e8";
+
+  ctx.fillRect(0, h / 2 - 58, 36, 116);
+  ctx.fillRect(w - 36, h / 2 - 58, 36, 116);
+
+  // Players
+  for (const p of Object.values(gameState.players)) {
+    ctx.beginPath();
+
+    ctx.fillStyle =
+      p.team === "blue" ? "#69b8ff" : "#ff7777";
+
+    ctx.arc(p.x, p.y, 17, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = "#ffffff";
+    ctx.stroke();
+
+    ctx.fillStyle = "#07170f";
+    ctx.font = "bold 11px Arial";
+    ctx.textAlign = "center";
+
+    ctx.fillText(
+      (p.name || "Player").slice(0, 10),
+      p.x,
+      p.y - 25
+    );
+
+    if (p.id === myId) {
+      ctx.beginPath();
+      ctx.strokeStyle = "#fff";
+      ctx.lineWidth = 2;
+      ctx.arc(p.x, p.y, 23, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  }
+
+  // Ball
+  const b = gameState.ball;
+
+  ctx.beginPath();
+  ctx.fillStyle = "#fff";
+  ctx.arc(b.x, b.y, 11, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.strokeStyle = "#17251c";
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.fillStyle = "#17251c";
+  ctx.arc(b.x, b.y, 4, 0, Math.PI * 2);
+  ctx.fill();
 }
