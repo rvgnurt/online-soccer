@@ -8,12 +8,12 @@ const ctx = canvas.getContext("2d");
 
 let socket = null;
 let myId = null;
+let myTeam = null;
 let roomCode = "";
 let gameState = null;
 let keys = {};
 let kickQueued = false;
 let slideQueued = false;
-let startAt = 0;
 let timerHandle = null;
 
 let joystickX = 0;
@@ -21,8 +21,8 @@ let joystickY = 0;
 let joystickPointer = null;
 let matchEnded = false;
 let endTimer = null;
+let lastInputLog = 0;
 
-// Winner announcement
 const winnerOverlay = document.createElement("div");
 
 winnerOverlay.style.cssText = `
@@ -45,7 +45,6 @@ winnerOverlay.style.cssText = `
 
 document.body.appendChild(winnerOverlay);
 
-// Create mobile slide button if it doesn't exist
 let mobileSlide = $("mobileSlide");
 
 if (!mobileSlide) {
@@ -65,7 +64,6 @@ if (!mobileSlide) {
   `;
 
   const controls = $("mobileControls");
-
   if (controls) controls.appendChild(mobileSlide);
 }
 
@@ -138,7 +136,14 @@ function connect(mode, code = "") {
 
     if (m.type === "joined") {
       myId = m.id;
+      myTeam = m.team;
       roomCode = m.code;
+
+      console.log("JOINED MATCH:", {
+        playerId: myId,
+        team: myTeam,
+        room: roomCode
+      });
 
       menu.classList.add("hidden");
       game.classList.remove("hidden");
@@ -151,19 +156,18 @@ function connect(mode, code = "") {
 
       say("");
 
-      startAt = Date.now();
-
       if (timerHandle) clearInterval(timerHandle);
 
       timerHandle = setInterval(() => {
         if (matchEnded) return;
 
-        const s = Math.floor((Date.now() - startAt) / 1000);
-
-        $("clock").textContent =
-          String(Math.floor(s / 60)).padStart(2, "0") +
-          ":" +
-          String(s % 60).padStart(2, "0");
+        if (gameState && typeof gameState.timeLeft === "number") {
+          const s = gameState.timeLeft;
+          $("clock").textContent =
+            String(Math.floor(s / 60)).padStart(2, "0") +
+            ":" +
+            String(s % 60).padStart(2, "0");
+        }
       }, 500);
 
     } else if (m.type === "state") {
@@ -224,6 +228,7 @@ function leaveGame(close = true) {
 
   gameState = null;
   myId = null;
+  myTeam = null;
   roomCode = "";
   matchEnded = false;
 
@@ -250,7 +255,6 @@ function leaveGame(close = true) {
   say("");
 }
 
-// PC keyboard controls
 window.addEventListener("keydown", e => {
   if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", " ", "Shift"].includes(e.key)) {
     e.preventDefault();
@@ -271,9 +275,6 @@ window.addEventListener("keyup", e => {
   keys[e.key.toLowerCase()] = false;
 });
 
-// Joystick
-
-// Mobile joystick
 const joystick = $("joystick");
 const stick = $("stick");
 
@@ -303,8 +304,8 @@ function moveJoystick(e) {
   const distance = Math.hypot(dx, dy);
 
   if (distance > maxDistance) {
-    dx = (dx / distance) * maxDistance;
-    dy = (dy / distance) * maxDistance;
+    dx = dx / distance * maxDistance;
+    dy = dy / distance * maxDistance;
   }
 
   joystickX = dx / maxDistance;
@@ -331,24 +332,19 @@ if (joystick) {
 
   window.addEventListener("pointermove", e => {
     if (e.pointerId !== joystickPointer) return;
-
     e.preventDefault();
     moveJoystick(e);
   }, { passive: false });
 
   window.addEventListener("pointerup", e => {
-    if (e.pointerId !== joystickPointer) return;
-    resetJoystick();
+    if (e.pointerId === joystickPointer) resetJoystick();
   });
 
   window.addEventListener("pointercancel", e => {
-    if (e.pointerId !== joystickPointer) return;
-    resetJoystick();
+    if (e.pointerId === joystickPointer) resetJoystick();
   });
 }
 
-
-// Mobile kick
 const mobileKick = $("mobileKick");
 
 if (mobileKick) {
@@ -358,13 +354,12 @@ if (mobileKick) {
   });
 }
 
-// Mobile slide
 mobileSlide.addEventListener("pointerdown", e => {
   e.preventDefault();
   slideQueued = true;
 });
 
-// Send movement, kick, and slide input
+// Send movement inputs
 setInterval(() => {
   if (
     socket &&
@@ -383,20 +378,33 @@ setInterval(() => {
     const dx = keyboardDX || joystickX;
     const dy = keyboardDY || joystickY;
 
-    socket.send(JSON.stringify({
+    const input = {
       type: "input",
       dx,
       dy,
       kick: kickQueued,
       slide: slideQueued
-    }));
+    };
+
+    socket.send(JSON.stringify(input));
+
+    if (Date.now() - lastInputLog > 1000) {
+      console.log("CLIENT SENDING INPUT:", {
+        team: myTeam,
+        playerId: myId,
+        dx,
+        dy,
+        socketState: socket.readyState
+      });
+
+      lastInputLog = Date.now();
+    }
 
     kickQueued = false;
     slideQueued = false;
   }
 }, 50);
 
-// Draw field and players
 function render() {
   if (!gameState) return;
 
@@ -433,18 +441,13 @@ function render() {
   ctx.strokeRect(35, h / 2 - 65, 48, 130);
   ctx.strokeRect(w - 83, h / 2 - 65, 48, 130);
 
-  // Goals
   ctx.fillStyle = "#eaf5e8";
   ctx.fillRect(0, h / 2 - 58, 36, 116);
   ctx.fillRect(w - 36, h / 2 - 58, 36, 116);
 
-  // Players
   for (const p of Object.values(gameState.players)) {
     ctx.beginPath();
-
-    ctx.fillStyle =
-      p.team === "blue" ? "#69b8ff" : "#ff7777";
-
+    ctx.fillStyle = p.team === "blue" ? "#69b8ff" : "#ff7777";
     ctx.arc(p.x, p.y, 17, 0, Math.PI * 2);
     ctx.fill();
 
@@ -452,7 +455,6 @@ function render() {
     ctx.strokeStyle = "#ffffff";
     ctx.stroke();
 
-    // Slide tackle effect
     if (p.sliding) {
       ctx.beginPath();
       ctx.strokeStyle = "#ffd166";
@@ -465,11 +467,7 @@ function render() {
     ctx.font = "bold 11px Arial";
     ctx.textAlign = "center";
 
-    ctx.fillText(
-      (p.name || "Player").slice(0, 10),
-      p.x,
-      p.y - 25
-    );
+    ctx.fillText((p.name || "Player").slice(0, 10), p.x, p.y - 25);
 
     if (p.id === myId) {
       ctx.beginPath();
@@ -486,7 +484,6 @@ function render() {
     }
   }
 
-  // Ball
   const b = gameState.ball;
 
   ctx.beginPath();
