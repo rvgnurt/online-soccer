@@ -77,28 +77,56 @@
 
 <script src="client.js"></script>
 
+
 <script>
 const fullscreenButton = document.getElementById("fullscreenButton");
 
-fullscreenButton.addEventListener("click", async () => {
+async function enterFullscreen() {
   try {
-    if (!document.fullscreenElement) {
+    if (document.documentElement.requestFullscreen) {
       await document.documentElement.requestFullscreen();
-      fullscreenButton.textContent = "✕ EXIT FULLSCREEN";
     } else {
-      await document.exitFullscreen();
-      fullscreenButton.textContent = "⛶ FULLSCREEN";
+      document.body.classList.add("fake-fullscreen");
     }
   } catch (error) {
-    alert("Fullscreen is not supported by this browser.");
+    document.body.classList.add("fake-fullscreen");
+  }
+
+  updateFullscreenButton();
+}
+
+async function exitFullscreen() {
+  try {
+    if (document.fullscreenElement) {
+      await document.exitFullscreen();
+    }
+  } catch (error) {}
+
+  document.body.classList.remove("fake-fullscreen");
+  updateFullscreenButton();
+}
+
+function updateFullscreenButton() {
+  const active =
+    !!document.fullscreenElement ||
+    document.body.classList.contains("fake-fullscreen");
+
+  fullscreenButton.textContent = active
+    ? "✕ EXIT FULLSCREEN"
+    : "⛶ FULLSCREEN";
+}
+
+fullscreenButton.addEventListener("click", () => {
+  const active =
+    !!document.fullscreenElement ||
+    document.body.classList.contains("fake-fullscreen");
+
+  if (active) {
+    exitFullscreen();
+  } else {
+    enterFullscreen();
   }
 });
 
-document.addEventListener("fullscreenchange", () => {
-  fullscreenButton.textContent = document.fullscreenElement
-    ? "✕ EXIT FULLSCREEN"
-    : "⛶ FULLSCREEN";
-});
+document.addEventListener("fullscreenchange", updateFullscreenButton);
 </script>
-</body>
-</html>
