@@ -6,12 +6,12 @@ const PORT = process.env.PORT || 3000;
 const wss = new WebSocket.Server({ port: PORT });
 
 const rooms = new Map();
-const connections = new Map();
 
 const WIDTH = 1100;
 const HEIGHT = 650;
 const PLAYER_SPEED = 4;
 const MATCH_LENGTH = 120000;
+const KICK_PICKUP_LOCK = 350;
 
 const randCode = () =>
   crypto.randomBytes(3).toString("hex").toUpperCase();
@@ -20,7 +20,14 @@ function makeRoom(code) {
   return {
     code,
     players: new Map(),
-    ball: { x: WIDTH / 2, y: HEIGHT / 2, vx: 0, vy: 0 },
+    ball: {
+      x: WIDTH / 2,
+      y: HEIGHT / 2,
+      vx: 0,
+      vy: 0,
+      lastKickerId: null,
+      pickupLockUntil: 0
+    },
     ownerId: null,
     score: { blue: 0, red: 0 },
     lastGoal: 0,
@@ -57,9 +64,9 @@ function snapshot(room) {
 
   return {
     players,
-    ball: { ...room.ball },
+    ball: room.ball,
     ownerId: room.ownerId,
-    score: { ...room.score },
+    score: room.score,
     timeLeft: room.startedAt === null
       ? 120
       : Math.max(0, Math.ceil(
@@ -69,10 +76,6 @@ function snapshot(room) {
 }
 
 function join(ws, mode, requestedCode, name) {
-  if (connections.has(ws)) {
-    throw Error("You are already connected to a match.");
-  }
-
   let room;
   let code = requestedCode;
 
@@ -130,23 +133,21 @@ function join(ws, mode, requestedCode, name) {
 
   room.players.set(id, p);
 
-  connections.set(ws, {
-    roomCode: code,
-    playerId: id
-  });
-
   if (room.players.size === 2) {
     room.startedAt = Date.now();
   }
 
-  console.log("PLAYER JOINED:", team, name, code, id);
+  ws.room = code;
+  ws.playerId = id;
 
-  send(ws, {
-    type: "joined",
-    id,
-    code,
-    team
+  console.log("PLAYER JOINED:", {
+    name: p.name,
+    team: p.team,
+    room: code,
+    playerId: id
   });
+
+  send(ws, { type: "joined", id, code, team });
 
   broadcast(room, {
     type: "state",
@@ -159,7 +160,9 @@ function resetAfterGoal(room) {
     x: WIDTH / 2,
     y: HEIGHT / 2,
     vx: 0,
-    vy: 0
+    vy: 0,
+    lastKickerId: null,
+    pickupLockUntil: 0
   };
 
   room.ownerId = null;
@@ -212,7 +215,7 @@ function tick() {
       }
     }
 
-    // Move each player independently.
+    // Move players
     for (const p of room.players.values()) {
       if (p.slideRequested && now >= p.slideCooldownUntil) {
         p.slideUntil = now + 450;
@@ -240,7 +243,7 @@ function tick() {
       p.y = Math.max(60, Math.min(HEIGHT - 60, p.y));
     }
 
-    // Slide tackles.
+    // Slide tackles
     for (const p of room.players.values()) {
       if (now >= p.slideUntil || p.tackleHit) continue;
 
@@ -272,7 +275,7 @@ function tick() {
       }
     }
 
-    // Possession and shooting.
+    // Possession and shooting
     if (room.ownerId) {
       const owner = room.players.get(room.ownerId);
 
@@ -281,11 +284,18 @@ function tick() {
       } else if (owner.kick) {
         room.ball.x = owner.x + owner.facingX * 27;
         room.ball.y = owner.y + owner.facingY * 27;
+
         room.ball.vx = owner.facingX * 14;
         room.ball.vy = owner.facingY * 14;
 
+        // Prevent the kicker from immediately collecting the ball again
+        room.ball.lastKickerId = owner.id;
+        room.ball.pickupLockUntil = now + KICK_PICKUP_LOCK;
+
         room.ownerId = null;
         owner.kick = false;
+
+        console.log("BALL KICKED:", owner.team);
       } else {
         room.ball.x = owner.x + owner.facingX * 25;
         room.ball.y = owner.y + owner.facingY * 25;
@@ -294,7 +304,7 @@ function tick() {
       }
     }
 
-    // Loose ball physics and pickup.
+    // Loose ball physics and pickup
     if (!room.ownerId) {
       for (const p of room.players.values()) {
         const distance = Math.hypot(
@@ -305,18 +315,31 @@ function tick() {
         if (p.kick && distance < 65) {
           room.ball.vx = p.facingX * 14;
           room.ball.vy = p.facingY * 14;
+
+          room.ball.lastKickerId = p.id;
+          room.ball.pickupLockUntil = now + KICK_PICKUP_LOCK;
+
           p.kick = false;
           break;
         }
 
+        // Temporarily prevent the kicker from picking it straight back up
+        if (
+          p.id === room.ball.lastKickerId &&
+          now < room.ball.pickupLockUntil
+        ) {
+          continue;
+        }
+
         if (distance < 34) {
           room.ownerId = p.id;
+          room.ball.lastKickerId = null;
           break;
         }
       }
     }
 
-    // Move ball when loose.
+    // Move ball only when loose
     if (!room.ownerId) {
       room.ball.x += room.ball.vx;
       room.ball.y += room.ball.vy;
@@ -347,6 +370,7 @@ function tick() {
       }
     }
 
+    // Clear one-shot kick commands
     for (const p of room.players.values()) {
       p.kick = false;
     }
@@ -361,8 +385,6 @@ function tick() {
 setInterval(tick, 1000 / 30);
 
 wss.on("connection", ws => {
-  console.log("NEW CONNECTION");
-
   ws.on("message", raw => {
     let m;
 
@@ -379,33 +401,16 @@ wss.on("connection", ws => {
         m.type === "join"
       ) {
         join(ws, m.type, m.code, String(m.name || "Player"));
-        return;
-      }
+      } else if (m.type === "input" && ws.room) {
+        const r = rooms.get(ws.room);
+        const p = r && r.players.get(ws.playerId);
 
-      if (m.type === "input") {
-        const connection = connections.get(ws);
+        if (p && !r.ended) {
+          p.dx = Math.max(-1, Math.min(1, Number(m.dx) || 0));
+          p.dy = Math.max(-1, Math.min(1, Number(m.dy) || 0));
 
-        if (!connection) {
-          console.log("INPUT WITHOUT PLAYER CONNECTION");
-          return;
-        }
-
-        const room = rooms.get(connection.roomCode);
-        const p = room && room.players.get(connection.playerId);
-
-        if (!room || !p || room.ended) {
-          console.log("INPUT LOOKUP FAILED:", connection);
-          return;
-        }
-
-        p.dx = Math.max(-1, Math.min(1, Number(m.dx) || 0));
-        p.dy = Math.max(-1, Math.min(1, Number(m.dy) || 0));
-
-        if (m.kick) p.kick = true;
-        if (m.slide) p.slideRequested = true;
-
-        if (p.dx !== 0 || p.dy !== 0) {
-          console.log("MOVEMENT:", p.team, p.dx, p.dy);
+          if (m.kick) p.kick = true;
+          if (m.slide) p.slideRequested = true;
         }
       }
     } catch (e) {
@@ -417,30 +422,27 @@ wss.on("connection", ws => {
   });
 
   ws.on("close", () => {
-    const connection = connections.get(ws);
-    if (!connection) return;
+    if (!ws.room) return;
 
-    connections.delete(ws);
+    const r = rooms.get(ws.room);
+    if (!r) return;
 
-    const room = rooms.get(connection.roomCode);
-    if (!room) return;
+    r.players.delete(ws.playerId);
 
-    room.players.delete(connection.playerId);
+    console.log("PLAYER LEFT:", ws.playerId);
 
-    console.log("PLAYER LEFT:", connection.playerId);
-
-    if (room.ownerId === connection.playerId) {
-      room.ownerId = null;
+    if (r.ownerId === ws.playerId) {
+      r.ownerId = null;
     }
 
-    if (room.players.size < 2 && !room.ended) {
-      room.startedAt = null;
-      room.score = { blue: 0, red: 0 };
-      room.lastGoal = 0;
+    if (r.players.size < 2 && !r.ended) {
+      r.startedAt = null;
+      r.score = { blue: 0, red: 0 };
+      r.lastGoal = 0;
 
-      resetAfterGoal(room);
+      resetAfterGoal(r);
 
-      for (const p of room.players.values()) {
+      for (const p of r.players.values()) {
         p.dx = 0;
         p.dy = 0;
         p.kick = false;
@@ -448,13 +450,13 @@ wss.on("connection", ws => {
       }
     }
 
-    broadcast(room, {
+    broadcast(r, {
       type: "state",
-      state: snapshot(room)
+      state: snapshot(r)
     });
 
-    if (room.players.size === 0) {
-      rooms.delete(room.code);
+    if (r.players.size === 0) {
+      rooms.delete(r.code);
     }
   });
 });
