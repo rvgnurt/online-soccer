@@ -53,6 +53,7 @@
           <span id="clock">00:00</span>
         </div>
         <div class="team red"><b id="redScore">0</b> RED</div>
+        <button id="fullscreenButton" class="secondary small">⛶ FULLSCREEN</button>
       </div>
 
       <canvas id="pitch" width="1100" height="650"></canvas>
@@ -75,5 +76,29 @@
 </div>
 
 <script src="client.js"></script>
+
+<script>
+const fullscreenButton = document.getElementById("fullscreenButton");
+
+fullscreenButton.addEventListener("click", async () => {
+  try {
+    if (!document.fullscreenElement) {
+      await document.documentElement.requestFullscreen();
+      fullscreenButton.textContent = "✕ EXIT FULLSCREEN";
+    } else {
+      await document.exitFullscreen();
+      fullscreenButton.textContent = "⛶ FULLSCREEN";
+    }
+  } catch (error) {
+    alert("Fullscreen is not supported by this browser.");
+  }
+});
+
+document.addEventListener("fullscreenchange", () => {
+  fullscreenButton.textContent = document.fullscreenElement
+    ? "✕ EXIT FULLSCREEN"
+    : "⛶ FULLSCREEN";
+});
+</script>
 </body>
 </html>
