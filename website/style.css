@@ -383,3 +383,19 @@ canvas {
     font-size: 15px;
   }
 }
+
+/* Keep touch controls visible on phones in landscape */
+@media (pointer: coarse) {
+  #mobileControls {
+    display: flex !important;
+  }
+
+  #mobileControls #joystick,
+  #mobileControls #mobileKick {
+    display: block;
+  }
+
+  #mobileControls {
+    justify-content: space-between;
+  }
+}
