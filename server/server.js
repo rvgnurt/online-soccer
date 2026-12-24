@@ -283,16 +283,77 @@ function quickMatch(ws) {
 }
 
 function quick1Match(ws, name) {
-  if (ws.partyCode) throw new Error("Leave your party before using Quick 1v1.");
-  if (ws.matchId) throw new Error("You are already in a match.");
+  if (ws.partyCode) {
+    throw new Error("Leave your party before using Quick 1v1.");
+  }
 
+  if (ws.matchId) {
+    throw new Error("You are already in a match.");
+  }
+
+  // Remove only genuinely stale queue entries.
+  // A waiting player DOES have a matchId, so don't remove them for that.
   for (let i = quick1Queue.length - 1; i >= 0; i--) {
     const entry = quick1Queue[i];
+    const waitingMatch = entry.match;
 
-    if (!entry.ws || entry.ws.readyState !== WebSocket.OPEN || entry.ws.matchId) {
+    if (
+      !entry.ws ||
+      entry.ws.readyState !== WebSocket.OPEN ||
+      !waitingMatch ||
+      waitingMatch.ended ||
+      waitingMatch.startedAt !== null ||
+      waitingMatch.players.size !== 1
+    ) {
       quick1Queue.splice(i, 1);
     }
   }
+
+  // Find another waiting player.
+  const opponentIndex = quick1Queue.findIndex(
+    entry => entry.ws !== ws
+  );
+
+  // Nobody waiting: create a match and wait.
+  if (opponentIndex === -1) {
+    const match = makeMatch(uniqueCode(), "1v1", false);
+
+    matches.set(match.code, match);
+
+    addPlayerToMatch(match, ws, name, "blue", 0);
+
+    quick1Queue.push({
+      ws,
+      name: String(name || "Player").slice(0, 16),
+      match
+    });
+
+    send(ws, {
+      type: "searching",
+      message: "Searching for another player for Quick 1v1..."
+    });
+
+    broadcastState(match);
+    return;
+  }
+
+  // Join the existing player's match.
+  const opponent = quick1Queue.splice(opponentIndex, 1)[0];
+  const match = opponent.match;
+
+  if (
+    !match ||
+    match.ended ||
+    match.startedAt !== null ||
+    match.players.size !== 1
+  ) {
+    return quick1Match(ws, name);
+  }
+
+  addPlayerToMatch(match, ws, name, "red", 0);
+
+  startMatch(match);
+}
 
   const opponentIndex = quick1Queue.findIndex(entry => entry.ws !== ws);
 
