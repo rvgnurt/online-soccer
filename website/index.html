@@ -2,20 +2,22 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<meta name="theme-color" content="#123d27">
-<title>Online Soccer</title>
-<link rel="stylesheet" href="style.css">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <meta name="theme-color" content="#123d27">
+  <title>Online Soccer</title>
+  <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <div id="app">
+
   <header>
     <div class="brand">⚽ ONLINE <span>SOCCER</span></div>
     <div id="connection" class="status">OFFLINE</div>
   </header>
 
   <main>
+
     <section id="menu" class="panel">
       <h1>ONLINE SOCCER</h1>
       <p class="subtitle">Play soccer with friends or find an opponent online.</p>
@@ -39,43 +41,46 @@
       <p id="message">Connect to play online.</p>
 
       <div class="controls">
-        <b>CONTROLS</b><br>
-   <div class="controls">
-  <b>GAME CONTROLS</b>
+        <b>GAME CONTROLS</b>
 
-  <div class="controlGroup">
-    <h3>💻 COMPUTER</h3>
-    <p><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> or Arrow Keys — Move</p>
-    <p><kbd>SPACE</kbd> — Kick the ball</p>
-    <p><kbd>SHIFT</kbd> — Slide tackle</p>
-    <p><kbd>E</kbd> — Dribble (protect the ball)</p>
-  </div>
+        <div class="controlGroup">
+          <h3>💻 COMPUTER</h3>
+          <p><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> or Arrow Keys — Move</p>
+          <p><kbd>SPACE</kbd> — Kick the ball</p>
+          <p><kbd>SHIFT</kbd> — Slide tackle</p>
+          <p><kbd>E</kbd> — Dribble (protect the ball)</p>
+        </div>
 
-  <div class="controlGroup">
-    <h3>📱 MOBILE</h3>
-    <p>Joystick — Move</p>
-    <p>KICK button — Kick the ball</p>
-    <p>SLIDE button — Slide tackle</p>
-    <p>DRIBBLE button — Protect the ball</p>
-  </div>
+        <div class="controlGroup">
+          <h3>📱 MOBILE</h3>
+          <p>Joystick — Move</p>
+          <p>KICK button — Kick the ball</p>
+          <p>SLIDE button — Slide tackle</p>
+          <p>DRIBBLE button — Protect the ball</p>
+        </div>
 
-  <div class="controlGroup">
-    <h3>⚽ GAME RULES</h3>
-    <p>• Matches last 2 minutes.</p>
-    <p>• Score more goals than your opponent to win.</p>
-    <p>• You cannot slide tackle while carrying the ball.</p>
-    <p>• Dribbling temporarily protects you from slide tackles.</p>
-  </div>
-</div>
+        <div class="controlGroup">
+          <h3>⚽ GAME RULES</h3>
+          <p>• Matches last 2 minutes.</p>
+          <p>• Score more goals than your opponent to win.</p>
+          <p>• You cannot slide tackle while carrying the ball.</p>
+          <p>• Dribbling temporarily protects you from slide tackles.</p>
+        </div>
+      </div>
+    </section>
 
     <section id="game" class="hidden">
+
       <div class="hud">
         <div class="team blue">BLUE <b id="blueScore">0</b></div>
+
         <div class="matchInfo">
           <span id="roomLabel">ROOM —</span>
           <span id="clock">00:00</span>
         </div>
+
         <div class="team red"><b id="redScore">0</b> RED</div>
+
         <button id="fullscreenButton" class="secondary small">⛶ FULLSCREEN</button>
       </div>
 
@@ -92,14 +97,16 @@
         <span id="teamLabel">Waiting for players…</span>
         <button id="leave" class="secondary small">LEAVE MATCH</button>
       </div>
+
     </section>
+
   </main>
 
   <footer>ONLINE SOCCER • PC AND MOBILE</footer>
+
 </div>
 
 <script src="client.js"></script>
-
 
 <script>
 const fullscreenButton = document.getElementById("fullscreenButton");
@@ -153,3 +160,6 @@ fullscreenButton.addEventListener("click", () => {
 
 document.addEventListener("fullscreenchange", updateFullscreenButton);
 </script>
+
+</body>
+</html>
