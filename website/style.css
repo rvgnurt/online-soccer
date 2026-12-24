@@ -163,6 +163,37 @@ button.secondary {
   letter-spacing: 1px;
 }
 
+.controlGroup {
+  margin-top: 18px;
+  padding: 14px;
+  background: #07170f;
+  border: 1px solid #315443;
+  border-radius: 10px;
+}
+
+.controlGroup h3 {
+  color: #76e69b;
+  font-size: 12px;
+  letter-spacing: 1px;
+  margin: 0 0 10px;
+}
+
+.controlGroup p {
+  margin: 7px 0;
+  line-height: 1.5;
+}
+
+kbd {
+  display: inline-block;
+  background: #1b3c2c;
+  color: white;
+  border: 1px solid #426c52;
+  border-radius: 5px;
+  padding: 3px 7px;
+  font-size: 11px;
+  font-weight: bold;
+}
+
 footer {
   text-align: center;
   color: #557565;
@@ -175,8 +206,12 @@ footer {
   display: none !important;
 }
 
+/* GAME LAYOUT */
+
 #game {
   width: 100%;
+  min-width: 0;
+  display: block;
 }
 
 .hud {
@@ -222,6 +257,7 @@ canvas {
   display: block;
   width: 100%;
   max-width: 1100px;
+  aspect-ratio: 1100 / 650;
   height: auto;
   margin: auto;
   border: 5px solid #d7e7d9;
@@ -253,6 +289,7 @@ canvas {
 #joystick {
   width: 125px;
   height: 125px;
+  flex-shrink: 0;
   border-radius: 50%;
   background: #ffffff22;
   border: 3px solid #ffffff88;
@@ -278,6 +315,7 @@ canvas {
 #mobileKick {
   width: 105px;
   height: 105px;
+  flex-shrink: 0;
   border-radius: 50%;
   background: #ffcc55;
   color: #332000;
@@ -293,6 +331,25 @@ canvas {
   transform: scale(.94);
   background: #ffad35;
 }
+
+#mobileControls,
+#mobileControls * {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+#mobileControls,
+#mobileControls button,
+#joystick {
+  touch-action: none;
+}
+
+#stick {
+  pointer-events: none;
+}
+
+/* MOBILE */
 
 @media (max-width: 650px) {
   #app {
@@ -390,24 +447,7 @@ canvas {
   }
 }
 
-#mobileControls,
-#mobileControls * {
-  -webkit-user-select: none;
-  user-select: none;
-  -webkit-touch-callout: none;
-}
-
-#mobileControls,
-#mobileControls button,
-#joystick {
-  touch-action: none;
-}
-
-#stick {
-  pointer-events: none;
-}
-
-/* FULLSCREEN GAME */
+/* FULLSCREEN */
 
 :fullscreen {
   background: #06140f;
@@ -437,6 +477,7 @@ canvas {
 
 :fullscreen #game {
   height: 100%;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   justify-content: center;
@@ -472,7 +513,69 @@ canvas {
   flex-shrink: 0;
 }
 
-/* Landscape fullscreen on phones */
+/* SIMULATED FULLSCREEN */
+
+body.fake-fullscreen {
+  overflow: hidden;
+  background: #06140f;
+}
+
+body.fake-fullscreen #app {
+  width: 100%;
+  max-width: none;
+  height: 100vh;
+  height: 100dvh;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+body.fake-fullscreen header,
+body.fake-fullscreen footer {
+  display: none;
+}
+
+body.fake-fullscreen main {
+  flex: 1;
+  min-height: 0;
+  padding: 0;
+  display: block;
+}
+
+body.fake-fullscreen #game {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 5px;
+}
+
+body.fake-fullscreen .hud {
+  flex-shrink: 0;
+  margin-bottom: 5px;
+}
+
+body.fake-fullscreen canvas {
+  width: 100%;
+  max-height: 60dvh;
+  object-fit: contain;
+}
+
+body.fake-fullscreen #mobileControls {
+  flex: 1;
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  padding: 5px 15px;
+}
+
+body.fake-fullscreen .gamebar {
+  flex-shrink: 0;
+  margin: 3px auto;
+}
+
+/* LANDSCAPE PHONES */
 
 @media (max-height: 500px) and (pointer: coarse) {
   :fullscreen #game {
@@ -515,95 +618,4 @@ canvas {
   :fullscreen .gamebar {
     margin: 2px auto;
   }
-}
-
-/* Simulated fullscreen for mobile browsers */
-
-body.fake-fullscreen {
-  overflow: hidden;
-  background: #06140f;
-}
-
-body.fake-fullscreen #app {
-  width: 100%;
-  max-width: none;
-  height: 100vh;
-  height: 100dvh;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-}
-
-body.fake-fullscreen header,
-body.fake-fullscreen footer {
-  display: none;
-}
-
-body.fake-fullscreen main {
-  flex: 1;
-  min-height: 0;
-  padding: 0;
-  display: block;
-}
-
-body.fake-fullscreen #game {
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  padding: 5px;
-}
-
-body.fake-fullscreen .hud {
-  flex-shrink: 0;
-  margin-bottom: 5px;
-}
-
-body.fake-fullscreen canvas {
-  width: 100%;
-  max-height: 60dvh;
-  object-fit: contain;
-}
-
-body.fake-fullscreen #mobileControls {
-  flex: 1;
-  width: 100%;
-  max-width: none;
-  margin: 0;
-  padding: 5px 15px;
-}
-
-body.fake-fullscreen .gamebar {
-  flex-shrink: 0;
-  margin: 3px auto;
-}
-.controlGroup {
-  margin-top: 18px;
-  padding: 14px;
-  background: #07170f;
-  border: 1px solid #315443;
-  border-radius: 10px;
-}
-
-.controlGroup h3 {
-  color: #76e69b;
-  font-size: 12px;
-  letter-spacing: 1px;
-  margin: 0 0 10px;
-}
-
-.controlGroup p {
-  margin: 7px 0;
-  line-height: 1.5;
-}
-
-kbd {
-  display: inline-block;
-  background: #1b3c2c;
-  color: white;
-  border: 1px solid #426c52;
-  border-radius: 5px;
-  padding: 3px 7px;
-  font-size: 11px;
-  font-weight: bold;
 }
