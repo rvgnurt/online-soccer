@@ -124,8 +124,9 @@ function updatePlayerCount() {
 
   const count = Object.keys(gameState.players).length;
 
-  $("roomLabel").textContent =
-    "ROOM " + roomCode + " • " + count + "/" + MAX_PLAYERS;
+$("roomLabel").textContent =
+  "ROOM " + roomCode + " • " +
+  (m.playerCount || 1) + "/4";
 
   if (count < MAX_PLAYERS) {
     say("Waiting for players... " + count + "/4 joined.");
