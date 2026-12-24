@@ -24,6 +24,12 @@ let matchEnded = false;
 let endTimer = null;
 let lastInputLog = 0;
 
+const MAX_PLAYERS = 4;
+
+$("quick").textContent = "QUICK 2v2";
+$("create").textContent = "CREATE PARTY";
+$("join").textContent = "JOIN PARTY";
+
 const winnerOverlay = document.createElement("div");
 
 winnerOverlay.style.cssText = `
@@ -85,7 +91,8 @@ const mobileDribble = makeMobileButton(
 );
 
 function say(msg) {
-  $("message").textContent = msg;
+  const message = $("message");
+  if (message) message.textContent = msg;
 }
 
 function setStatus(text, good = false) {
@@ -112,12 +119,32 @@ function showWinner(message) {
   }, 5000);
 }
 
+function updatePlayerCount() {
+  if (!gameState || !gameState.players) return;
+
+  const count = Object.keys(gameState.players).length;
+
+  $("roomLabel").textContent =
+    "ROOM " + roomCode + " • " + count + "/" + MAX_PLAYERS;
+
+  if (count < MAX_PLAYERS) {
+    say("Waiting for players... " + count + "/4 joined.");
+  } else {
+    say("4 PLAYERS READY!");
+  }
+}
+
 function connect(mode, code = "") {
   const url = $("server").value.trim();
 
   if (!url) {
     say("Enter a multiplayer server address.");
     return;
+  }
+
+  if (socket) {
+    socket.close();
+    socket = null;
   }
 
   say("Connecting…");
@@ -139,7 +166,7 @@ function connect(mode, code = "") {
       code
     }));
 
-    say("Connected. Finding your match…");
+    say("Connected. Finding your party…");
   };
 
   socket.onmessage = ev => {
@@ -159,13 +186,15 @@ function connect(mode, code = "") {
       menu.classList.add("hidden");
       game.classList.remove("hidden");
 
-      $("roomLabel").textContent = "ROOM " + roomCode;
-      $("teamLabel").textContent = "You are " + m.team.toUpperCase();
+      $("roomLabel").textContent = "ROOM " + roomCode + " • 1/4";
+
+      $("teamLabel").textContent =
+        "You are " + m.team.toUpperCase();
 
       $("teamLabel").style.color =
         m.team === "blue" ? "#70baff" : "#ff8585";
 
-      say("");
+      say("Waiting for players...");
 
       if (timerHandle) clearInterval(timerHandle);
 
@@ -174,6 +203,7 @@ function connect(mode, code = "") {
 
         if (gameState && typeof gameState.timeLeft === "number") {
           const s = gameState.timeLeft;
+
           $("clock").textContent =
             String(Math.floor(s / 60)).padStart(2, "0") +
             ":" +
@@ -183,6 +213,7 @@ function connect(mode, code = "") {
 
     } else if (m.type === "state") {
       gameState = m.state;
+      updatePlayerCount();
       render();
 
     } else if (m.type === "error") {
@@ -208,13 +239,14 @@ function connect(mode, code = "") {
 }
 
 $("quick").onclick = () => connect("quick");
+
 $("create").onclick = () => connect("create");
 
 $("join").onclick = () => {
   const c = $("room").value.trim().toUpperCase();
 
   if (c.length < 4) {
-    say("Enter a room code.");
+    say("Enter a party code.");
     return;
   }
 
