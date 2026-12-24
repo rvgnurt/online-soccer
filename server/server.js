@@ -21,9 +21,17 @@ const randCode = () => crypto.randomBytes(3).toString("hex").toUpperCase();
 const makeId = () => crypto.randomUUID();
 
 function send(ws, data) {
-  if (ws.readyState === WebSocket.OPEN) {
+  if (ws && ws.readyState === WebSocket.OPEN) {
     ws.send(JSON.stringify(data));
   }
+}
+
+function uniqueCode() {
+  let code;
+  do {
+    code = randCode();
+  } while (matches.has(code) || parties.has(code));
+  return code;
 }
 
 function makeBall() {
@@ -46,9 +54,11 @@ function makeParty(code) {
   };
 }
 
-function makeMatch(code, isPrivate = false) {
+function makeMatch(code, mode, isPrivate) {
   return {
     code,
+    mode,
+    maxPlayers: mode === "1v1" ? 2 : 4,
     players: new Map(),
     ball: makeBall(),
     ownerId: null,
@@ -57,7 +67,7 @@ function makeMatch(code, isPrivate = false) {
     startedAt: null,
     ended: false,
     isPrivate,
-    waitingForParty: isPrivate
+    partyCodes: new Set()
   };
 }
 
@@ -70,8 +80,8 @@ function sendPartyUpdate(party) {
     queued: party.queued
   };
 
-  for (const p of party.players.values()) {
-    send(p.ws, data);
+  for (const member of party.players.values()) {
+    send(member.ws, data);
   }
 }
 
@@ -79,7 +89,7 @@ function createPlayer(ws, name, team, index) {
   return {
     id: makeId(),
     ws,
-    partyCode: ws.partyCode,
+    partyCode: ws.partyCode || null,
     name: String(name || "Player").slice(0, 16),
     team,
     x: team === "blue" ? WIDTH * 0.28 : WIDTH * 0.72,
@@ -150,7 +160,8 @@ function snapshot(match) {
     ownerId: match.ownerId,
     score: match.score,
     playerCount: match.players.size,
-    maxPlayers: 4,
+    maxPlayers: match.maxPlayers,
+    mode: match.mode,
     started: match.startedAt !== null,
     timeLeft: match.startedAt === null
       ? 120
@@ -173,63 +184,69 @@ function broadcastState(match) {
   });
 }
 
+function addPlayerToMatch(match, ws, name, team, index) {
+  const player = createPlayer(ws, name, team, index);
+
+  match.players.set(player.id, player);
+
+  ws.matchId = match.code;
+  ws.playerId = player.id;
+
+  send(ws, {
+    type: "matchJoined",
+    id: player.id,
+    team,
+    code: match.code,
+    mode: match.mode,
+    maxPlayers: match.maxPlayers,
+    privateMatch: match.isPrivate
+  });
+}
+
 function addPartyToMatch(match, party, team) {
   let index = 0;
 
   for (const member of party.players.values()) {
-    const player = createPlayer(
-      member.ws,
-      member.name,
-      team,
-      index++
-    );
-
-    match.players.set(player.id, player);
-
-    member.ws.matchId = match.code;
-    member.ws.playerId = player.id;
-
-    send(member.ws, {
-      type: "matchJoined",
-      id: player.id,
-      team,
-      code: match.code,
-      privateMatch: match.isPrivate
-    });
+    addPlayerToMatch(match, member.ws, member.name, team, index++);
   }
 
   party.matchId = match.code;
+  match.partyCodes.add(party.code);
 }
 
 function startMatch(match) {
-  if (match.players.size !== 4) return;
+  if (match.players.size !== match.maxPlayers) return;
+  if (match.startedAt !== null) return;
 
-  match.waitingForParty = false;
   match.startedAt = Date.now();
   match.score = { blue: 0, red: 0 };
+
   resetAfterGoal(match);
 
-  console.log("2V2 MATCH STARTED:", match.code);
+  console.log(`${match.mode} MATCH STARTED:`, match.code);
   broadcastState(match);
 }
 
+// PARTY SYSTEM
+
 function createParty(ws, name) {
-  if (ws.partyCode) throw Error("You are already in a party.");
+  if (ws.partyCode) {
+    throw new Error("You are already in a party.");
+  }
 
-  let code;
-  do {
-    code = randCode();
-  } while (parties.has(code));
+  if (ws.matchId) {
+    throw new Error("You are already in a match.");
+  }
 
+  const code = uniqueCode();
   const party = makeParty(code);
-  const member = {
+
+  party.players.set(ws, {
     ws,
     name: String(name || "Player").slice(0, 16)
-  };
+  });
 
-  party.players.set(ws, member);
   parties.set(code, party);
-
   ws.partyCode = code;
 
   send(ws, {
@@ -240,18 +257,22 @@ function createParty(ws, name) {
   });
 
   sendPartyUpdate(party);
+
   console.log("PARTY CREATED:", code);
 }
 
 function joinParty(ws, code, name) {
-  if (ws.partyCode) throw Error("You are already in a party.");
+  if (ws.partyCode || ws.matchId) {
+    throw new Error("Leave your current party or match first.");
+  }
 
   const party = parties.get(String(code || "").toUpperCase());
 
-  if (!party) throw Error("Party not found. Check the code.");
-  if (party.players.size >= 2) throw Error("That party is full.");
+  if (!party) throw new Error("Party not found. Check the code.");
+  if (party.players.size >= 2) throw new Error("That party is full.");
+
   if (party.queued || party.matchId) {
-    throw Error("That party is already playing or searching.");
+    throw new Error("That party is already playing or searching.");
   }
 
   party.players.set(ws, {
@@ -261,112 +282,189 @@ function joinParty(ws, code, name) {
 
   ws.partyCode = party.code;
 
+  const leader = [...party.players.keys()][0];
+
   for (const member of party.players.values()) {
     send(member.ws, {
       type: "partyJoined",
       partyCode: party.code,
       partyCount: 2,
-      leader: member.ws === [...party.players.keys()][0]
+      leader: member.ws === leader
     });
   }
 
   sendPartyUpdate(party);
+
   console.log("PLAYER JOINED PARTY:", party.code);
 }
 
 function getFullParty(ws) {
-  if (!ws.partyCode) throw Error("Create or join a party first.");
+  if (!ws.partyCode) {
+    throw new Error("Create or join a party first.");
+  }
 
   const party = parties.get(ws.partyCode);
 
   if (!party || party.players.size !== 2) {
-    throw Error("Your party needs two players first.");
+    throw new Error("Your party needs two players first.");
   }
 
-  if (party.matchId) throw Error("Your party is already in a match.");
+  if (party.matchId) {
+    throw new Error("Your party is already in a match.");
+  }
 
   return party;
 }
 
+function removeFromQueue(party) {
+  const i = quickQueue.indexOf(party);
+
+  if (i !== -1) quickQueue.splice(i, 1);
+
+  party.queued = false;
+}
+
+// QUICK 2V2
+
 function quickMatch(ws) {
   const party = getFullParty(ws);
 
-  if (party.queued) throw Error("Your party is already searching.");
+  if (party.queued) {
+    throw new Error("Your party is already searching.");
+  }
 
-  const otherIndex = quickQueue.findIndex(
-    item => item !== party && item.players.size === 2 && !item.matchId
+  const index = quickQueue.findIndex(
+    p => p !== party &&
+      p.queued &&
+      p.players.size === 2 &&
+      !p.matchId
   );
 
-  if (otherIndex === -1) {
+  if (index === -1) {
     party.queued = true;
     quickQueue.push(party);
+
     sendPartyUpdate(party);
 
     for (const member of party.players.values()) {
       send(member.ws, {
         type: "searching",
-        message: "Searching for another party..."
+        message: "Searching for another two-player party..."
       });
     }
 
-    console.log("PARTY QUEUED:", party.code);
     return;
   }
 
-  const otherParty = quickQueue.splice(otherIndex, 1)[0];
+  const other = quickQueue.splice(index, 1)[0];
 
-  otherParty.queued = false;
+  other.queued = false;
   party.queued = false;
 
-  const code = randCode();
-  const match = makeMatch(code, false);
+  const match = makeMatch(uniqueCode(), "2v2", false);
 
-  matches.set(code, match);
+  matches.set(match.code, match);
 
-  addPartyToMatch(match, otherParty, "blue");
+  addPartyToMatch(match, other, "blue");
   addPartyToMatch(match, party, "red");
 
   startMatch(match);
 }
 
-function createPrivateMatch(ws) {
+// PRIVATE 2V2
+
+function createPrivate2v2(ws) {
   const party = getFullParty(ws);
 
-  let code;
-  do {
-    code = randCode();
-  } while (matches.has(code));
+  const match = makeMatch(uniqueCode(), "2v2", true);
 
-  const match = makeMatch(code, true);
-  matches.set(code, match);
+  matches.set(match.code, match);
 
   addPartyToMatch(match, party, "blue");
 
   for (const member of party.players.values()) {
     send(member.ws, {
       type: "privateCreated",
-      code
+      mode: "2v2",
+      code: match.code
     });
   }
 
-  console.log("PRIVATE MATCH CREATED:", code);
+  broadcastState(match);
 }
 
-function joinPrivateMatch(ws, code) {
+function joinPrivate2v2(ws, code) {
   const party = getFullParty(ws);
+
   const match = matches.get(String(code || "").toUpperCase());
 
-  if (!match || !match.isPrivate || !match.waitingForParty) {
-    throw Error("Private match not found or already full.");
+  if (
+    !match ||
+    !match.isPrivate ||
+    match.mode !== "2v2" ||
+    match.startedAt !== null
+  ) {
+    throw new Error("Private 2v2 room not found or already full.");
   }
 
   if (match.players.size !== 2) {
-    throw Error("That private match is not available.");
+    throw new Error("That private 2v2 room is not waiting for a party.");
+  }
+
+  if (match.partyCodes.has(party.code)) {
+    throw new Error("Your party created this room already.");
   }
 
   addPartyToMatch(match, party, "red");
+
   startMatch(match);
 }
+
+// PRIVATE 1V1
+
+function createPrivate1v1(ws, name) {
+  if (ws.matchId) {
+    throw new Error("You are already in a match.");
+  }
+
+  const match = makeMatch(uniqueCode(), "1v1", true);
+
+  matches.set(match.code, match);
+
+  addPlayerToMatch(match, ws, name, "blue", 0);
+
+  send(ws, {
+    type: "privateCreated",
+    mode: "1v1",
+    code: match.code
+  });
+
+  broadcastState(match);
+}
+
+function joinPrivate1v1(ws, code, name) {
+  if (ws.matchId || ws.partyCode) {
+    throw new Error("Leave your current party or match before joining a private 1v1.");
+  }
+
+  const match = matches.get(String(code || "").toUpperCase());
+
+  if (
+    !match ||
+    !match.isPrivate ||
+    match.mode !== "1v1" ||
+    match.players.size !== 1 ||
+    match.startedAt !== null
+  ) {
+    throw new Error("Private 1v1 room not found or already full.");
+  }
+
+  addPlayerToMatch(match, ws, name, "red", 0);
+
+  startMatch(match);
+}
+
+// MATCH END
 
 function endMatch(match) {
   if (match.ended) return;
@@ -388,11 +486,7 @@ function endMatch(match) {
   });
 }
 
-function removeFromQueue(party) {
-  const index = quickQueue.indexOf(party);
-  if (index !== -1) quickQueue.splice(index, 1);
-  party.queued = false;
-}
+// GAME LOOP
 
 function tick() {
   const now = Date.now();
@@ -400,7 +494,7 @@ function tick() {
   for (const match of matches.values()) {
     if (match.players.size === 0 || match.ended) continue;
 
-    if (match.players.size < 4 || match.startedAt === null) {
+    if (match.startedAt === null) {
       broadcastState(match);
       continue;
     }
@@ -410,12 +504,13 @@ function tick() {
       continue;
     }
 
+    // Player movement and abilities
     for (const p of match.players.values()) {
-      const carryingBall = match.ownerId === p.id;
+      const carrying = match.ownerId === p.id;
 
       if (
         p.dribbleRequested &&
-        carryingBall &&
+        carrying &&
         now >= p.dribbleCooldownUntil
       ) {
         p.dribbleUntil = now + DRIBBLE_DURATION;
@@ -426,7 +521,7 @@ function tick() {
 
       if (
         p.slideRequested &&
-        !carryingBall &&
+        !carrying &&
         now >= p.slideCooldownUntil
       ) {
         p.slideUntil = now + 450;
@@ -446,8 +541,8 @@ function tick() {
       const speed = now < p.slideUntil ? 7 : PLAYER_SPEED;
 
       if (mag > 0.05) {
-        p.x += (p.dx / mag) * speed;
-        p.y += (p.dy / mag) * speed;
+        p.x += p.dx / mag * speed;
+        p.y += p.dy / mag * speed;
       }
 
       p.x = Math.max(60, Math.min(WIDTH - 60, p.x));
@@ -502,6 +597,7 @@ function tick() {
         match.ball.vy = owner.facingY * 14;
         match.ball.lastKickerId = owner.id;
         match.ball.pickupLockUntil = now + KICK_PICKUP_LOCK;
+
         match.ownerId = null;
         owner.kick = false;
         owner.dribbleUntil = 0;
@@ -547,11 +643,16 @@ function tick() {
     if (!match.ownerId) {
       match.ball.x += match.ball.vx;
       match.ball.y += match.ball.vy;
+
       match.ball.vx *= 0.985;
       match.ball.vy *= 0.985;
 
       if (match.ball.y < 48 || match.ball.y > HEIGHT - 48) {
-        match.ball.y = Math.max(48, Math.min(HEIGHT - 48, match.ball.y));
+        match.ball.y = Math.max(
+          48,
+          Math.min(HEIGHT - 48, match.ball.y)
+        );
+
         match.ball.vy *= -0.8;
       }
 
@@ -562,12 +663,18 @@ function tick() {
         ) {
           if (now - match.lastGoal > 1200) {
             const side = match.ball.x < WIDTH / 2 ? "red" : "blue";
+
             match.score[side]++;
             match.lastGoal = now;
+
             resetAfterGoal(match);
           }
         } else {
-          match.ball.x = Math.max(45, Math.min(WIDTH - 45, match.ball.x));
+          match.ball.x = Math.max(
+            45,
+            Math.min(WIDTH - 45, match.ball.x)
+          );
+
           match.ball.vx *= -0.8;
         }
       }
@@ -581,7 +688,32 @@ function tick() {
   }
 }
 
+// DISCONNECT CLEANUP
+
+function cleanupMatch(match, reason) {
+  if (!match) return;
+
+  for (const p of match.players.values()) {
+    p.ws.matchId = null;
+    p.ws.playerId = null;
+
+    send(p.ws, {
+      type: "matchCancelled",
+      message: reason || "The match ended because a player disconnected."
+    });
+  }
+
+  for (const code of match.partyCodes) {
+    const party = parties.get(code);
+    if (party) party.matchId = null;
+  }
+
+  matches.delete(match.code);
+}
+
 setInterval(tick, 1000 / 30);
+
+// CONNECTION HANDLING
 
 wss.on("connection", ws => {
   ws.on("message", raw => {
@@ -601,9 +733,13 @@ wss.on("connection", ws => {
       } else if (m.type === "quick") {
         quickMatch(ws);
       } else if (m.type === "privateCreate") {
-        createPrivateMatch(ws);
+        createPrivate2v2(ws);
       } else if (m.type === "privateJoin") {
-        joinPrivateMatch(ws, m.code);
+        joinPrivate2v2(ws, m.code);
+      } else if (m.type === "private1Create") {
+        createPrivate1v1(ws, m.name);
+      } else if (m.type === "private1Join") {
+        joinPrivate1v1(ws, m.code, m.name);
       } else if (m.type === "input" && ws.matchId) {
         const match = matches.get(ws.matchId);
         const p = match && match.players.get(ws.playerId);
@@ -613,17 +749,32 @@ wss.on("connection", ws => {
           p.dy = Math.max(-1, Math.min(1, Number(m.dy) || 0));
 
           if (m.kick) p.kick = true;
-          if (m.slide && match.ownerId !== p.id) p.slideRequested = true;
+          if (m.slide && match.ownerId !== p.id) {
+            p.slideRequested = true;
+          }
           if (m.dribble) p.dribbleRequested = true;
         }
       }
     } catch (e) {
-      send(ws, { type: "error", message: e.message });
+      send(ws, {
+        type: "error",
+        message: e.message || "Something went wrong."
+      });
     }
   });
 
   ws.on("close", () => {
-    // Remove player from matchmaking queue or party
+    if (ws.matchId) {
+      const match = matches.get(ws.matchId);
+
+      if (match) {
+        cleanupMatch(
+          match,
+          "A player disconnected. The match was closed."
+        );
+      }
+    }
+
     if (ws.partyCode) {
       const party = parties.get(ws.partyCode);
 
@@ -631,52 +782,35 @@ wss.on("connection", ws => {
         removeFromQueue(party);
         party.players.delete(ws);
 
-        for (const member of party.players.values()) {
-          send(member.ws, {
-            type: "partyUpdate",
-            partyCode: party.code,
-            partyCount: party.players.size,
-            maxPartyPlayers: 2,
-            queued: false
-          });
-          send(member.ws, {
-            type: "error",
-            message: "Your teammate disconnected. Invite another player."
-          });
-        }
-
-        if (party.matchId) {
-          const match = matches.get(party.matchId);
-
-          if (match) {
-            match.players.delete(ws.playerId);
-            if (match.ownerId === ws.playerId) match.ownerId = null;
-
-            match.startedAt = null;
-            match.ended = false;
-            match.score = { blue: 0, red: 0 };
-            resetAfterGoal(match);
-
-            broadcast(match, {
-              type: "error",
-              message: "A player disconnected. The match has been paused."
-            });
-            broadcastState(match);
-
-            if (match.players.size === 0) {
-              matches.delete(match.code);
-            }
-          }
-        }
-
         if (party.players.size === 0) {
           parties.delete(party.code);
         } else {
           party.matchId = null;
+
+          for (const member of party.players.values()) {
+            send(member.ws, {
+              type: "partyUpdate",
+              partyCode: party.code,
+              partyCount: party.players.size,
+              maxPartyPlayers: 2,
+              queued: false
+            });
+
+            send(member.ws, {
+              type: "error",
+              message: "Your teammate disconnected. Invite another player."
+            });
+          }
         }
+      }
+    }
+
+    for (let i = quickQueue.length - 1; i >= 0; i--) {
+      if (!quickQueue[i].players.size || !quickQueue[i].queued) {
+        quickQueue.splice(i, 1);
       }
     }
   });
 });
 
-console.log("Online Soccer party 2v2 server listening on port " + PORT);
+console.log("Online Soccer 1v1 / 2v2 server listening on port " + PORT);
