@@ -15,6 +15,8 @@ const KICK_PICKUP_LOCK = 350;
 
 const DRIBBLE_DURATION = 2000;
 const DRIBBLE_COOLDOWN = 5000;
+const MAX_PLAYERS = 4;
+const PLAYERS_PER_TEAM = 2;
 
 const randCode = () =>
   crypto.randomBytes(3).toString("hex").toUpperCase();
@@ -72,6 +74,9 @@ function snapshot(room) {
     ball: room.ball,
     ownerId: room.ownerId,
     score: room.score,
+    playerCount: room.players.size,
+    maxPlayers: MAX_PLAYERS,
+    started: room.startedAt !== null,
     timeLeft: room.startedAt === null
       ? 120
       : Math.max(0, Math.ceil(
@@ -92,9 +97,20 @@ function resetAfterGoal(room) {
 
   room.ownerId = null;
 
+  let blueIndex = 0;
+  let redIndex = 0;
+
   for (const p of room.players.values()) {
-    p.x = p.team === "blue" ? WIDTH * 0.28 : WIDTH * 0.72;
-    p.y = HEIGHT / 2;
+    if (p.team === "blue") {
+      p.x = WIDTH * 0.28;
+      p.y = HEIGHT * (blueIndex === 0 ? 0.4 : 0.6);
+      blueIndex++;
+    } else {
+      p.x = WIDTH * 0.72;
+      p.y = HEIGHT * (redIndex === 0 ? 0.4 : 0.6);
+      redIndex++;
+    }
+
     p.dx = 0;
     p.dy = 0;
     p.kick = false;
@@ -117,7 +133,7 @@ function join(ws, mode, requestedCode, name) {
 
   if (mode === "quick") {
     room = [...rooms.values()].find(
-      r => r.players.size < 2 && !r.ended
+      r => r.players.size < MAX_PLAYERS && !r.ended
     );
 
     if (!room) {
@@ -127,44 +143,67 @@ function join(ws, mode, requestedCode, name) {
     } else {
       code = room.code;
     }
+
   } else if (mode === "create") {
     code = randCode();
     room = makeRoom(code);
     rooms.set(code, room);
+
   } else {
     room = rooms.get(code);
 
-    if (!room) throw Error("Room not found. Check the code.");
-    if (room.players.size >= 2) throw Error("That room is full.");
+    if (!room) {
+      throw Error("Party not found. Check the code.");
+    }
+
+    if (room.players.size >= MAX_PLAYERS) {
+      throw Error("That party is full.");
+    }
   }
 
-  if (room.players.size >= 2) {
-    throw Error("That match is full.");
+  if (room.players.size >= MAX_PLAYERS) {
+    throw Error("That party is full.");
   }
 
   if (room.ended) {
-    throw Error("That match has ended.");
+    throw Error("That match has ended. Create a new party.");
   }
 
+  if (room.startedAt !== null) {
+    throw Error("That match has already started.");
+  }
+
+  // Alternate teams: Blue, Red, Blue, Red
+  const playerNumber = room.players.size;
+  const team = playerNumber % 2 === 0 ? "blue" : "red";
+
   const id = crypto.randomUUID();
-  const team = room.players.size === 0 ? "blue" : "red";
+
+  const teamIndex = [...room.players.values()]
+    .filter(player => player.team === team).length;
 
   const p = {
     id,
     ws,
     name: String(name || "Player").slice(0, 16),
     team,
+
     x: team === "blue" ? WIDTH * 0.28 : WIDTH * 0.72,
-    y: HEIGHT / 2,
+    y: HEIGHT * (teamIndex === 0 ? 0.4 : 0.6),
+
     dx: 0,
     dy: 0,
+
     facingX: team === "blue" ? 1 : -1,
     facingY: 0,
+
     kick: false,
+
     slideRequested: false,
     slideUntil: 0,
     slideCooldownUntil: 0,
     tackleHit: false,
+
     dribbleRequested: false,
     dribbleUntil: 0,
     dribbleCooldownUntil: 0
@@ -172,18 +211,15 @@ function join(ws, mode, requestedCode, name) {
 
   room.players.set(id, p);
 
-  // Reset the match whenever a player joins
+  // Reset match state when a player joins
   room.score = { blue: 0, red: 0 };
   room.lastGoal = 0;
-  room.startedAt = null;
-  room.ended = false;
-
-  // Reset the ball, positions, and abilities
   resetAfterGoal(room);
 
-  // Start the two-minute match when both players are present
-  if (room.players.size === 2) {
+  // Start only when all four players have joined
+  if (room.players.size === MAX_PLAYERS) {
     room.startedAt = Date.now();
+    console.log("2V2 MATCH STARTED:", code);
   }
 
   ws.room = code;
@@ -193,10 +229,18 @@ function join(ws, mode, requestedCode, name) {
     name: p.name,
     team: p.team,
     room: code,
-    playerId: id
+    playerId: id,
+    players: room.players.size
   });
 
-  send(ws, { type: "joined", id, code, team });
+  send(ws, {
+    type: "joined",
+    id,
+    code,
+    team,
+    playerCount: room.players.size,
+    maxPlayers: MAX_PLAYERS
+  });
 
   broadcast(room, {
     type: "state",
@@ -230,22 +274,28 @@ function tick() {
   for (const room of rooms.values()) {
     if (room.players.size === 0 || room.ended) continue;
 
-    if (room.players.size === 2) {
-      if (room.startedAt === null) {
-        room.startedAt = now;
-      }
-
-      if (now - room.startedAt >= MATCH_LENGTH) {
-        endMatch(room);
-        continue;
-      }
+    // Wait for all four players
+    if (room.players.size < MAX_PLAYERS) {
+      broadcast(room, {
+        type: "state",
+        state: snapshot(room)
+      });
+      continue;
     }
 
-    // Handle player movement and abilities
+    if (room.startedAt === null) {
+      room.startedAt = now;
+    }
+
+    if (now - room.startedAt >= MATCH_LENGTH) {
+      endMatch(room);
+      continue;
+    }
+
+    // Player movement and abilities
     for (const p of room.players.values()) {
       const carryingBall = room.ownerId === p.id;
 
-      // Dribbling only works while carrying the ball
       if (
         p.dribbleRequested &&
         carryingBall &&
@@ -259,7 +309,6 @@ function tick() {
 
       p.dribbleRequested = false;
 
-      // Slide tackling is disabled while carrying the ball
       if (
         p.slideRequested &&
         !carryingBall &&
@@ -308,7 +357,6 @@ function tick() {
           distance < 58 &&
           room.ownerId === opponent.id
         ) {
-          // Dribble protection prevents slide tackles
           if (now < opponent.dribbleUntil) {
             continue;
           }
@@ -395,7 +443,7 @@ function tick() {
       }
     }
 
-    // Move ball only when loose
+    // Move ball when loose
     if (!room.ownerId) {
       room.ball.x += room.ball.vx;
       room.ball.y += room.ball.vy;
@@ -457,17 +505,17 @@ wss.on("connection", ws => {
         m.type === "join"
       ) {
         join(ws, m.type, m.code, String(m.name || "Player"));
+
       } else if (m.type === "input" && ws.room) {
         const r = rooms.get(ws.room);
         const p = r && r.players.get(ws.playerId);
 
-        if (p && !r.ended) {
+        if (p && !r.ended && r.startedAt !== null) {
           p.dx = Math.max(-1, Math.min(1, Number(m.dx) || 0));
           p.dy = Math.max(-1, Math.min(1, Number(m.dy) || 0));
 
           if (m.kick) p.kick = true;
 
-          // Reject slide requests while carrying the ball
           if (m.slide && r.ownerId !== p.id) {
             p.slideRequested = true;
           }
@@ -477,6 +525,7 @@ wss.on("connection", ws => {
           }
         }
       }
+
     } catch (e) {
       send(ws, {
         type: "error",
@@ -499,7 +548,8 @@ wss.on("connection", ws => {
       r.ownerId = null;
     }
 
-    if (r.players.size < 2 && !r.ended) {
+    // Stop the match if anyone leaves
+    if (r.players.size < MAX_PLAYERS) {
       r.startedAt = null;
       r.score = { blue: 0, red: 0 };
       r.lastGoal = 0;
@@ -526,4 +576,4 @@ wss.on("connection", ws => {
   });
 });
 
-console.log("Online Soccer server listening on port " + PORT);
+console.log("Online Soccer 2v2 server listening on port " + PORT);
