@@ -1,103 +1,40 @@
-
 const $ = id => document.getElementById(id);
+const menu = $("menu"), game = $("game"), canvas = $("pitch"), ctx = canvas.getContext("2d");
 
-const menu = $("menu");
-const game = $("game");
-const canvas = $("pitch");
-const ctx = canvas.getContext("2d");
-
-let socket = null;
-let myId = null;
-let myTeam = null;
-let roomCode = "";
-let partyCode = "";
-let gameState = null;
-let keys = {};
-let kickQueued = false;
-let slideQueued = false;
-let dribbleQueued = false;
-let timerHandle = null;
-
-let joystickX = 0;
-let joystickY = 0;
-let joystickPointer = null;
-let matchEnded = false;
-let endTimer = null;
-let inParty = false;
-let inMatch = false;
-let matchMode = "2v2";
-let maxPlayers = 4;
+let socket = null, myId = null, myTeam = null, roomCode = "", partyCode = "";
+let gameState = null, keys = {}, kickQueued = false, slideQueued = false, dribbleQueued = false;
+let timerHandle = null, joystickX = 0, joystickY = 0, joystickPointer = null;
+let matchEnded = false, endTimer = null, inParty = false, inMatch = false, matchMode = "2v2", maxPlayers = 4;
 
 const winnerOverlay = document.createElement("div");
-
-winnerOverlay.style.cssText = `
-  position:fixed;
-  inset:0;
-  z-index:9999;
-  display:none;
-  align-items:center;
-  justify-content:center;
-  background:rgba(0,0,0,.88);
-  color:white;
-  font-family:Arial,sans-serif;
-  font-size:clamp(45px,12vw,110px);
-  font-weight:1000;
-  text-align:center;
-  text-shadow:0 0 20px white,0 0 45px #00aaff;
-  padding:20px;
-  box-sizing:border-box;
-`;
-
+winnerOverlay.style.cssText = "position:fixed;inset:0;z-index:9999;display:none;align-items:center;justify-content:center;background:rgba(0,0,0,.88);color:white;font-family:Arial,sans-serif;font-size:clamp(45px,12vw,110px);font-weight:1000;text-align:center;text-shadow:0 0 20px white,0 0 45px #00aaff;padding:20px;box-sizing:border-box;";
 document.body.appendChild(winnerOverlay);
 
-// Automatically create private match menu above GAME CONTROLS.
+// Create the matchmaking and private-match menu.
 const privateMatches = document.createElement("div");
-
 privateMatches.id = "privateMatches";
-
-privateMatches.style.cssText = `
-  margin-top:18px;
-  padding:16px;
-  background:#07170f;
-  border:1px solid #315443;
-  border-radius:10px;
-`;
+privateMatches.style.cssText = "margin-top:18px;padding:16px;background:#07170f;border:1px solid #315443;border-radius:10px;";
 
 privateMatches.innerHTML = `
-  <b style="display:block;color:#e9fff0;font-size:12px;letter-spacing:1px;margin-bottom:12px;">
-    PRIVATE MATCHES
-  </b>
+  <b style="display:block;color:#e9fff0;font-size:12px;letter-spacing:1px;margin-bottom:12px;">MATCHMAKING & PRIVATE MATCHES</b>
 
   <div style="margin-bottom:14px;">
-    <h3 style="color:#76e69b;font-size:12px;letter-spacing:1px;margin:0 0 8px;">
-      PRIVATE 2V2 (PARTY REQUIRED)
-    </h3>
+    <h3 style="color:#76e69b;font-size:12px;letter-spacing:1px;margin:0 0 8px;">QUICK 1V1 (NO PARTY NEEDED)</h3>
+    <button id="quick1" class="secondary" style="width:100%;margin-bottom:14px;">QUICK 1V1</button>
+  </div>
 
-    <button id="private2Create" class="secondary" style="width:100%;margin-bottom:8px;">
-      CREATE PRIVATE 2V2
-    </button>
-
+  <div style="margin-bottom:14px;">
+    <h3 style="color:#76e69b;font-size:12px;letter-spacing:1px;margin:0 0 8px;">PRIVATE 2V2 (PARTY REQUIRED)</h3>
+    <button id="private2Create" class="secondary" style="width:100%;margin-bottom:8px;">CREATE PRIVATE 2V2</button>
     <input id="private2Code" maxlength="6" placeholder="PRIVATE 2V2 ROOM CODE" autocomplete="off" style="margin-bottom:8px;text-transform:uppercase;">
-
-    <button id="private2Join" class="secondary" style="width:100%;">
-      JOIN PRIVATE 2V2
-    </button>
+    <button id="private2Join" class="secondary" style="width:100%;">JOIN PRIVATE 2V2</button>
   </div>
 
   <div>
-    <h3 style="color:#76e69b;font-size:12px;letter-spacing:1px;margin:0 0 8px;">
-      PRIVATE 1V1 (NO PARTY NEEDED)
-    </h3>
-
-    <button id="private1Create" class="secondary" style="width:100%;margin-bottom:8px;">
-      CREATE PRIVATE 1V1
-    </button>
-
+    <h3 style="color:#76e69b;font-size:12px;letter-spacing:1px;margin:0 0 8px;">PRIVATE 1V1 (NO PARTY NEEDED)</h3>
+    <button id="private1Create" class="secondary" style="width:100%;margin-bottom:8px;">CREATE PRIVATE 1V1</button>
     <input id="private1Code" maxlength="6" placeholder="PRIVATE 1V1 ROOM CODE" autocomplete="off" style="margin-bottom:8px;text-transform:uppercase;">
-
-    <button id="private1Join" class="secondary" style="width:100%;">
-      JOIN PRIVATE 1V1
-    </button>
+    <button id="private1Join" class="secondary" style="width:100%;">JOIN PRIVATE 1V1</button>
   </div>
 `;
 
@@ -105,21 +42,9 @@ const controlsSection = $("menu").querySelector(".controls");
 $("menu").insertBefore(privateMatches, controlsSection);
 
 const partyInfo = document.createElement("div");
-
 partyInfo.id = "partyInfo";
-
-partyInfo.style.cssText = `
-  display:none;
-  margin-top:12px;
-  padding:12px;
-  background:#1b3c2c;
-  border:1px solid #426c52;
-  border-radius:8px;
-  color:#e9fff0;
-  text-align:center;
-  font-weight:bold;
-`;
-
+partyInfo.className = "party-info";
+partyInfo.style.cssText = "display:none;margin-top:12px;padding:12px;background:#1b3c2c;border:1px solid #426c52;border-radius:8px;color:#e9fff0;text-align:center;font-weight:bold;";
 $("menu").insertBefore(partyInfo, privateMatches);
 
 function say(message) {
@@ -136,13 +61,7 @@ function getName() {
 }
 
 function connect() {
-  if (
-    socket &&
-    (
-      socket.readyState === WebSocket.OPEN ||
-      socket.readyState === WebSocket.CONNECTING
-    )
-  ) {
+  if (socket && (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING)) {
     return true;
   }
 
@@ -167,7 +86,6 @@ function connect() {
 
   current.onopen = () => {
     if (socket !== current) return;
-
     setStatus("CONNECTED", true);
     say("Connected to server.");
   };
@@ -184,47 +102,27 @@ function connect() {
     }
 
     if (m.type === "partyJoined" || m.type === "partyUpdate") {
-      updatePartyUI(
-        m.partyCount,
-        m.partyCode,
-        m.queued
-      );
-    }
-
-    else if (m.type === "searching") {
+      updatePartyUI(m.partyCount, m.partyCode, m.queued);
+    } else if (m.type === "searching") {
       say(m.message);
-    }
-
-    else if (m.type === "privateCreated") {
-      const field = m.mode === "1v1"
-        ? $("private1Code")
-        : $("private2Code");
+    } else if (m.type === "privateCreated") {
+      const field = m.mode === "1v1" ? $("private1Code") : $("private2Code");
 
       if (field) field.value = m.code;
 
       say(`Private ${m.mode} room created! Share code: ${m.code}`);
-    }
-
-    else if (m.type === "matchJoined") {
+    } else if (m.type === "matchJoined") {
       enterMatch(m);
-    }
-
-    else if (m.type === "state") {
+    } else if (m.type === "state") {
       gameState = m.state;
       updatePlayerCount();
       render();
-    }
-
-    else if (m.type === "error") {
+    } else if (m.type === "error") {
       say(m.message);
-    }
-
-    else if (m.type === "matchCancelled") {
+    } else if (m.type === "matchCancelled") {
       say(m.message);
       leaveGame(false, true);
-    }
-
-    else if (m.type === "ended") {
+    } else if (m.type === "ended") {
       showWinner(m.message);
     }
   };
@@ -269,10 +167,7 @@ function connectThenSend(data) {
     current.send(JSON.stringify(data));
   } else {
     current.addEventListener("open", () => {
-      if (
-        socket === current &&
-        current.readyState === WebSocket.OPEN
-      ) {
+      if (socket === current && current.readyState === WebSocket.OPEN) {
         current.send(JSON.stringify(data));
       }
     }, { once: true });
@@ -294,13 +189,10 @@ function updatePartyUI(count, code, queued = false) {
   partyCode = code || partyCode;
 
   partyInfo.style.display = "block";
-
-  partyInfo.textContent =
-    `YOUR PARTY • CODE: ${partyCode} • ${count}/2 PLAYERS`;
+  partyInfo.textContent = `YOUR PARTY  •  CODE: ${partyCode}  •  ${count}/2 PLAYERS`;
 
   $("create").disabled = true;
   $("join").disabled = true;
-
   $("quick").disabled = count !== 2;
   $("private2Create").disabled = count !== 2;
   $("private2Join").disabled = count !== 2;
@@ -326,15 +218,9 @@ function enterMatch(m) {
   menu.classList.add("hidden");
   game.classList.remove("hidden");
 
-  $("roomLabel").textContent =
-    `ROOM ${roomCode} • 1/${maxPlayers}`;
-
-  $("teamLabel").textContent =
-    `You are ${myTeam.toUpperCase()} • ${matchMode.toUpperCase()}`;
-
-  $("teamLabel").style.color =
-    myTeam === "blue" ? "#70baff" : "#ff8585";
-
+  $("roomLabel").textContent = `ROOM ${roomCode} • 1/${maxPlayers}`;
+  $("teamLabel").textContent = `You are ${myTeam.toUpperCase()} • ${matchMode.toUpperCase()}`;
+  $("teamLabel").style.color = myTeam === "blue" ? "#70baff" : "#ff8585";
   $("clock").textContent = "02:00";
 
   if (timerHandle) clearInterval(timerHandle);
@@ -345,15 +231,10 @@ function enterMatch(m) {
     const seconds = gameState.timeLeft;
 
     $("clock").textContent =
-      `${String(Math.floor(seconds / 60)).padStart(2, "0")}:` +
-      `${String(seconds % 60).padStart(2, "0")}`;
+      `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
   }, 250);
 
-  say(
-    matchMode === "1v1"
-      ? "Waiting for your opponent..."
-      : "Waiting for all four players..."
-  );
+  say(matchMode === "1v1" ? "Waiting for your opponent..." : "Waiting for all four players...");
 }
 
 function updatePlayerCount() {
@@ -362,9 +243,7 @@ function updatePlayerCount() {
   const count = Object.keys(gameState.players).length;
 
   maxPlayers = gameState.maxPlayers || maxPlayers;
-
-  $("roomLabel").textContent =
-    `ROOM ${roomCode} • ${count}/${maxPlayers}`;
+  $("roomLabel").textContent = `ROOM ${roomCode} • ${count}/${maxPlayers}`;
 
   if (!gameState.started) {
     say(`Waiting for players... ${count}/${maxPlayers}`);
@@ -391,8 +270,6 @@ function showWinner(message) {
     leaveGame(true, false);
   }, 5000);
 }
-
-// MENU BUTTONS
 
 $("create").textContent = "CREATE PARTY";
 $("join").textContent = "JOIN PARTY";
@@ -432,6 +309,18 @@ $("quick").onclick = () => {
   }
 
   sendMessage({ type: "quick" });
+};
+
+$("quick1").onclick = () => {
+  if (inParty) {
+    say("Leave your party before using Quick 1v1.");
+    return;
+  }
+
+  connectThenSend({
+    type: "quick1",
+    name: getName()
+  });
 };
 
 $("private2Create").onclick = () => {
@@ -489,8 +378,6 @@ $("private1Join").onclick = () => {
   });
 };
 
-// LEAVE MATCH
-
 $("leave").onclick = () => leaveGame(true, false);
 
 function leaveGame(closeSocket = true, keepParty = false) {
@@ -529,7 +416,6 @@ function leaveGame(closeSocket = true, keepParty = false) {
 
   game.classList.add("hidden");
   menu.classList.remove("hidden");
-
   winnerOverlay.style.display = "none";
 
   if (!keepParty) {
@@ -541,7 +427,6 @@ function leaveGame(closeSocket = true, keepParty = false) {
   $("create").disabled = false;
   $("join").disabled = false;
   $("quick").disabled = false;
-
   $("private2Create").disabled = false;
   $("private2Join").disabled = false;
 
@@ -549,45 +434,24 @@ function leaveGame(closeSocket = true, keepParty = false) {
 
   if (closeSocket) setStatus("OFFLINE");
 
-  if (!keepParty) {
-    say("Connect to play online.");
-  }
+  if (!keepParty) say("Connect to play online.");
 }
 
-// COMPUTER CONTROLS
-
 window.addEventListener("keydown", e => {
-  if ([
-    "ArrowUp",
-    "ArrowDown",
-    "ArrowLeft",
-    "ArrowRight",
-    " ",
-    "Shift"
-  ].includes(e.key)) {
+  if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", " ", "Shift"].includes(e.key)) {
     e.preventDefault();
   }
 
   keys[e.key.toLowerCase()] = true;
 
-  if (e.code === "Space" && !e.repeat) {
-    kickQueued = true;
-  }
-
-  if (e.key === "Shift" && !e.repeat) {
-    slideQueued = true;
-  }
-
-  if (e.key.toLowerCase() === "e" && !e.repeat) {
-    dribbleQueued = true;
-  }
+  if (e.code === "Space" && !e.repeat) kickQueued = true;
+  if (e.key === "Shift" && !e.repeat) slideQueued = true;
+  if (e.key.toLowerCase() === "e" && !e.repeat) dribbleQueued = true;
 });
 
 window.addEventListener("keyup", e => {
   keys[e.key.toLowerCase()] = false;
 });
-
-// MOBILE JOYSTICK
 
 const joystick = $("joystick");
 const stick = $("stick");
@@ -668,38 +532,21 @@ function bindActionButton(id, action) {
   }
 }
 
-bindActionButton("mobileKick", () => {
-  kickQueued = true;
-});
-
-bindActionButton("mobileSlide", () => {
-  slideQueued = true;
-});
-
-bindActionButton("mobileDribble", () => {
-  dribbleQueued = true;
-});
-
-// SEND PLAYER INPUT
+bindActionButton("mobileKick", () => kickQueued = true);
+bindActionButton("mobileSlide", () => slideQueued = true);
+bindActionButton("mobileDribble", () => dribbleQueued = true);
 
 setInterval(() => {
-  if (
-    !socket ||
-    socket.readyState !== WebSocket.OPEN ||
-    !inMatch ||
-    game.classList.contains("hidden") ||
-    matchEnded
-  ) {
+  if (!socket || socket.readyState !== WebSocket.OPEN ||
+      !inMatch || game.classList.contains("hidden") || matchEnded) {
     return;
   }
 
-  const kx =
-    (keys.d || keys.arrowright ? 1 : 0) -
-    (keys.a || keys.arrowleft ? 1 : 0);
+  const kx = (keys.d || keys.arrowright ? 1 : 0) -
+             (keys.a || keys.arrowleft ? 1 : 0);
 
-  const ky =
-    (keys.s || keys.arrowdown ? 1 : 0) -
-    (keys.w || keys.arrowup ? 1 : 0);
+  const ky = (keys.s || keys.arrowdown ? 1 : 0) -
+             (keys.w || keys.arrowup ? 1 : 0);
 
   socket.send(JSON.stringify({
     type: "input",
@@ -714,8 +561,6 @@ setInterval(() => {
   slideQueued = false;
   dribbleQueued = false;
 }, 50);
-
-// DRAW THE GAME
 
 function render() {
   if (!gameState) return;
@@ -758,10 +603,7 @@ function render() {
 
   for (const p of Object.values(gameState.players)) {
     ctx.beginPath();
-
-    ctx.fillStyle =
-      p.team === "blue" ? "#69b8ff" : "#ff7777";
-
+    ctx.fillStyle = p.team === "blue" ? "#69b8ff" : "#ff7777";
     ctx.arc(p.x, p.y, 17, 0, Math.PI * 2);
     ctx.fill();
 
@@ -788,12 +630,7 @@ function render() {
     ctx.fillStyle = "#07170f";
     ctx.font = "bold 11px Arial";
     ctx.textAlign = "center";
-
-    ctx.fillText(
-      (p.name || "Player").slice(0, 10),
-      p.x,
-      p.y - 25
-    );
+    ctx.fillText((p.name || "Player").slice(0, 10), p.x, p.y - 25);
 
     if (p.id === myId) {
       ctx.beginPath();
