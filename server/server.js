@@ -53,10 +53,9 @@ function broadcast(room, obj) {
 
 function snapshot(room) {
   const players = {};
+  const now = Date.now();
 
   for (const p of room.players.values()) {
-    const now = Date.now();
-
     players[p.id] = {
       id: p.id,
       name: p.name,
@@ -79,6 +78,37 @@ function snapshot(room) {
           (MATCH_LENGTH - (Date.now() - room.startedAt)) / 1000
         ))
   };
+}
+
+function resetAfterGoal(room) {
+  room.ball = {
+    x: WIDTH / 2,
+    y: HEIGHT / 2,
+    vx: 0,
+    vy: 0,
+    lastKickerId: null,
+    pickupLockUntil: 0
+  };
+
+  room.ownerId = null;
+
+  for (const p of room.players.values()) {
+    p.x = p.team === "blue" ? WIDTH * 0.28 : WIDTH * 0.72;
+    p.y = HEIGHT / 2;
+    p.dx = 0;
+    p.dy = 0;
+    p.kick = false;
+
+    p.slideRequested = false;
+    p.slideUntil = 0;
+    p.slideCooldownUntil = 0;
+
+    p.dribbleRequested = false;
+    p.dribbleUntil = 0;
+    p.dribbleCooldownUntil = 0;
+
+    p.tackleHit = false;
+  }
 }
 
 function join(ws, mode, requestedCode, name) {
@@ -142,6 +172,16 @@ function join(ws, mode, requestedCode, name) {
 
   room.players.set(id, p);
 
+  // Reset the match whenever a player joins
+  room.score = { blue: 0, red: 0 };
+  room.lastGoal = 0;
+  room.startedAt = null;
+  room.ended = false;
+
+  // Reset the ball, positions, and abilities
+  resetAfterGoal(room);
+
+  // Start the two-minute match when both players are present
   if (room.players.size === 2) {
     room.startedAt = Date.now();
   }
@@ -162,32 +202,6 @@ function join(ws, mode, requestedCode, name) {
     type: "state",
     state: snapshot(room)
   });
-}
-
-function resetAfterGoal(room) {
-  room.ball = {
-    x: WIDTH / 2,
-    y: HEIGHT / 2,
-    vx: 0,
-    vy: 0,
-    lastKickerId: null,
-    pickupLockUntil: 0
-  };
-
-  room.ownerId = null;
-
-  for (const p of room.players.values()) {
-    p.x = p.team === "blue" ? WIDTH * 0.28 : WIDTH * 0.72;
-    p.y = HEIGHT / 2;
-    p.dx = 0;
-    p.dy = 0;
-    p.kick = false;
-    p.slideRequested = false;
-    p.slideUntil = 0;
-    p.dribbleRequested = false;
-    p.dribbleUntil = 0;
-    p.tackleHit = false;
-  }
 }
 
 function endMatch(room) {
@@ -280,7 +294,6 @@ function tick() {
     for (const p of room.players.values()) {
       if (now >= p.slideUntil || p.tackleHit) continue;
 
-      // A player carrying the ball cannot slide tackle
       if (room.ownerId === p.id) continue;
 
       for (const opponent of room.players.values()) {
@@ -454,7 +467,7 @@ wss.on("connection", ws => {
 
           if (m.kick) p.kick = true;
 
-          // Server also rejects slide requests while carrying the ball
+          // Reject slide requests while carrying the ball
           if (m.slide && r.ownerId !== p.id) {
             p.slideRequested = true;
           }
